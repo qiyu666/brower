@@ -733,6 +733,7 @@ private fun OverflowMenuSheet(
     onMenuOrderReset: () -> Unit,
     onAiChat: () -> Unit
 ) {
+    val accentKeys = setOf("ai_chat", "bookmarks", "downloads", "share")
     val defs = listOf(
         MenuDef("ai_chat", Icons.Filled.AutoAwesome, "ai_chat", onAiChat),
         MenuDef("bookmarks", Icons.Filled.Star, "bookmarks", onBookmarks),
@@ -811,7 +812,7 @@ private fun OverflowMenuSheet(
                         GridMenuItem(
                             icon = def.icon,
                             label = AppStrings.t(def.labelKey),
-                            accent = def.key == "desktop_mode" && desktopActive,
+                            accent = accentKeys.contains(def.key) || (def.key == "desktop_mode" && desktopActive),
                             selected = selIndex == g,
                             badge = if (reorderMode) g + 1 else null,
                             modifier = Modifier.weight(1f),
