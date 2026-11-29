@@ -758,7 +758,9 @@ private fun OverflowMenuSheet(
     val activeOrder = orderState ?: menuOrder
     val ordered = activeOrder.mapNotNull { k -> defs.firstOrNull { it.key == k } }
         .let { it + defs.filter { d -> d.key !in activeOrder } }
-    val rows = ordered.chunked(4)
+    val pinned = ordered.take(4)
+    val restPages = ordered.drop(4).chunked(8)
+    val indexByDef = ordered.withIndex().associate { (i, d) -> d to i }
 
     fun enterReorder() {
         if (!reorderMode) { orderState = menuOrder; reorderMode = true; selIndex = -1 }
@@ -805,33 +807,58 @@ private fun OverflowMenuSheet(
             }
             Spacer(Modifier.height(4.dp))
         }
-        BoxWithConstraints {
-            val pageW = maxWidth
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-            ) {
-                rows.forEachIndexed { r, row ->
-                    Row(
-                        modifier = Modifier
-                            .width(pageW)
-                            .padding(horizontal = 12.dp, vertical = 4.dp)
-                    ) {
-                        row.forEachIndexed { c, def ->
-                            val g = r * 4 + c
-                            GridMenuItem(
-                                icon = def.icon,
-                                label = AppStrings.t(def.labelKey),
-                                accent = accentKeys.contains(def.key) || (def.key == "desktop_mode" && desktopActive),
-                                selected = selIndex == g,
-                                badge = if (reorderMode) g + 1 else null,
-                                modifier = Modifier.weight(1f),
-                                onClick = { if (reorderMode) onCellTap(g) else def.onClick() },
-                                onLongClick = { enterReorder() }
-                            )
+        if (pinned.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                pinned.forEach { def ->
+                    val g = indexByDef[def] ?: 0
+                    GridMenuItem(
+                        icon = def.icon,
+                        label = AppStrings.t(def.labelKey),
+                        accent = accentKeys.contains(def.key) || (def.key == "desktop_mode" && desktopActive),
+                        selected = selIndex == g,
+                        badge = if (reorderMode) g + 1 else null,
+                        modifier = Modifier.weight(1f),
+                        onClick = { if (reorderMode) onCellTap(g) else def.onClick() },
+                        onLongClick = { enterReorder() }
+                    )
+                }
+                repeat((4 - pinned.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+        if (restPages.isNotEmpty()) {
+            BoxWithConstraints {
+                val pageW = maxWidth
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    restPages.forEach { page ->
+                        Column(
+                            Modifier
+                                .width(pageW)
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                        ) {
+                            page.chunked(4).forEach { subRow ->
+                                Row(Modifier.fillMaxWidth()) {
+                                    subRow.forEach { def ->
+                                        val g = indexByDef[def] ?: 0
+                                        GridMenuItem(
+                                            icon = def.icon,
+                                            label = AppStrings.t(def.labelKey),
+                                            accent = accentKeys.contains(def.key) || (def.key == "desktop_mode" && desktopActive),
+                                            selected = selIndex == g,
+                                            badge = if (reorderMode) g + 1 else null,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { if (reorderMode) onCellTap(g) else def.onClick() },
+                                            onLongClick = { enterReorder() }
+                                        )
+                                    }
+                                    repeat((4 - subRow.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
+                                }
+                                Spacer(Modifier.height(4.dp))
+                            }
                         }
-                        repeat((4 - row.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
