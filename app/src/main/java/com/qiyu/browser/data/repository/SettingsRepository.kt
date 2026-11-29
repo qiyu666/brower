@@ -157,7 +157,7 @@ class SettingsRepository(private val context: Context) {
     companion object {
         val DEFAULT_MENU_ORDER = listOf(
             "ai_chat", "bookmarks", "downloads", "share",
-            "settings", "history", "dev_tools", "desktop_mode",
+            "settings", "history", "dev_tools", "container", "desktop_mode",
             "traffic", "scan_qr", "clear_data", "copy_link",
             "incognito"
         )

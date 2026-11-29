@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -85,6 +86,7 @@ fun BrowserScreen(
     onClearData: (Boolean, Boolean, Boolean) -> Unit,
     onDev: () -> Unit,
     onNavigateToAiChat: () -> Unit,
+    onNavigateToContainer: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tabs by tabsVM.tabs.collectAsStateWithLifecycle()
@@ -547,6 +549,10 @@ fun BrowserScreen(
                     onAiChat = {
                         onNavigateToAiChat()
                         showMenu = false
+                    },
+                    onContainer = {
+                        onNavigateToContainer()
+                        showMenu = false
                     }
                 )
             }
@@ -700,7 +706,8 @@ private fun OverflowMenuSheet(
     menuOrder: List<String>,
     onMenuOrderChanged: (List<String>) -> Unit,
     onMenuOrderReset: () -> Unit,
-    onAiChat: () -> Unit
+    onAiChat: () -> Unit,
+    onContainer: () -> Unit
 ) {
     val accentKeys = setOf("ai_chat", "bookmarks", "downloads", "share")
     val defs = listOf(
@@ -711,6 +718,7 @@ private fun OverflowMenuSheet(
         MenuDef("settings", Icons.Filled.Settings, "settings", onSettings),
         MenuDef("history", Icons.Filled.History, "history", onHistory),
         MenuDef("dev_tools", Icons.Filled.Code, "dev_tools", onDev),
+        MenuDef("container", Icons.Filled.Memory, "container", onContainer),
         MenuDef("desktop_mode", Icons.Filled.Computer, "desktop_mode", onDesktopMode),
         MenuDef("traffic", Icons.Filled.DataUsage, "traffic", onTraffic),
         MenuDef("scan_qr", Icons.Filled.QrCode, "scan_qr", onScanQr),
