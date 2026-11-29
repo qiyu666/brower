@@ -15,7 +15,9 @@ class ContainerEngine(context: Context) {
     private val app = context.applicationContext
 
     /** 占位：rootfs 托管仓库（新仓库建好、3 个 tarball 传上去后，把这里换成真实 base URL）。 */
-    private val rootfsBase = "https://github.com/qiyu666/qiyu-container-rootfs/raw/main/"
+    /** rootfs 托管仓库（需【公开】，否则 gh-proxy 与终端用户都下不到）；下载走 gh-proxy.com 加速。 */
+    private val rootfsBase =
+        "https://gh-proxy.com/" + "https://raw.githubusercontent.com/qiyu666/qiyu-container-rootfs/main/"
 
     data class DistroInfo(
         val id: String,
