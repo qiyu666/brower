@@ -58,7 +58,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.qiyu.browser.model.HistoryItem
 import com.qiyu.browser.ui.component.AddressBar
 import com.qiyu.browser.ui.component.BottomNav
-import com.qiyu.browser.ui.component.TabStrip
 import com.qiyu.browser.util.AppStrings
 import com.qiyu.browser.util.UiDebugLog
 import com.qiyu.browser.util.WebViewManager
@@ -136,37 +135,6 @@ fun BrowserScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         if (!showNewTab) {
-        // Tab strip
-        if (tabs.size > 1 || tabs.firstOrNull()?.url?.isNotEmpty() == true) {
-            TabStrip(
-                tabs = tabs,
-                activeTabId = activeTab?.id,
-                onTabClick = { tabsVM.switchTab(it) },
-                onTabClose = {
-                    val wasLast = tabsVM.tabs.value.size == 1
-                    tabsVM.closeTab(it)
-                    webManager.destroyWebView(it)
-                    if (wasLast) {
-                        val newTab = tabsVM.tabs.value.lastOrNull()
-                        newTab?.let {
-                            webManager.createWebView(it.id, false)
-                            webManager.showTab(it.id)
-                        }
-                    }
-                },
-                onNewTab = {
-                    val homeUrl = config.homePage
-                    val tabId = tabsVM.addTab(homeUrl)
-                    webManager.createWebView(tabId, false)
-                    webManager.showTab(tabId)
-                    if (homeUrl.isNotEmpty() && homeUrl != "about:blank") {
-                        webManager.loadUrl(tabId, homeUrl)
-                    }
-                },
-                modifier = Modifier
-            )
-        }
-
         barTab?.let { tab ->
             // 诊断：地址栏卸载时记日志（复现“消失”的铁证）
             DisposableEffect(Unit) {
