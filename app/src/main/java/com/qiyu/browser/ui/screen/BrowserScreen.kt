@@ -826,6 +826,13 @@ private fun OverflowMenuSheet(
             }
         }
         if (restPages.isNotEmpty()) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
+                    .height(1.dp)
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f))
+            )
             BoxWithConstraints {
                 val pageW = maxWidth
                 Row(
