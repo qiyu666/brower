@@ -26,9 +26,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ContainerScreen(onBack: () -> Unit) {
-    val engine = remember { ContainerEngine(LocalContext.current) }
+    val context = LocalContext.current
+    val engine = remember { ContainerEngine(context) }
     val scope = rememberCoroutineScope()
     val main = remember { Handler(Looper.getMainLooper()) }
 

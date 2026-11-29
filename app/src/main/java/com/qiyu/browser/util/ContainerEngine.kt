@@ -7,7 +7,8 @@ import java.io.File
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.zip.GzipInputStream
+import android.system.Os
+import java.util.zip.GZIPInputStream
 
 /** 容器(pRoot) 引擎：下载发行版 rootfs、解压、起 proot shell。 */
 class ContainerEngine(context: Context) {
@@ -61,7 +62,7 @@ class ContainerEngine(context: Context) {
             val tgz = File(dlDir, "dl-" + info.id + ".tar.gz")
             try {
                 val conn = URL(rootfsBase + info.file).openConnection() as HttpURLConnection
-                conn.requestProperty("Accept-Encoding", "identity")
+                conn.setRequestProperty("Accept-Encoding", "identity")
                 conn.connect()
                 if (conn.responseCode != 200) return@withContext false
                 val total = conn.contentLengthLong
@@ -99,7 +100,7 @@ class ContainerEngine(context: Context) {
                 proot, "-0", "-r", rootfs.absolutePath,
                 "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/tmp",
                 "-w", "/", "/bin/sh"
-            ).directory(rootfs.absolutePath).start()
+            ).directory(rootfs).start()
         } catch (e: Exception) {
             null
         }
@@ -109,7 +110,7 @@ class ContainerEngine(context: Context) {
 
     private fun extractTarGz(tgz: File, dest: File) {
         tgz.inputStream().buffered().use { gz ->
-            GzipInputStream(gz).buffered().use { tar ->
+            GZIPInputStream(gz).buffered().use { tar ->
                 val block = ByteArray(512)
                 var zeroBlocks = 0
                 while (readFull(tar, block)) {
@@ -131,7 +132,7 @@ class ContainerEngine(context: Context) {
                         '2' -> target.mkdirs()
                         '1' -> try {
                             if (target.exists()) target.delete()
-                            File.createSymbolicLink(target.absolutePath, linkTarget)
+                            Os.symlink(linkTarget, target.absolutePath)
                         } catch (e: Exception) {
                         }
                         else -> {
@@ -143,7 +144,7 @@ class ContainerEngine(context: Context) {
                                 off += n
                             }
                             target.writeBytes(data)
-                            if ((mode and 0x400) != 0 || (mode and 0x100) != 0 || (mode and 0x010) != 0) {
+                            if ((mode and 0x400) != 0L || (mode and 0x100) != 0L || (mode and 0x010) != 0L) {
                                 target.setExecutable(true, false)
                             }
                         }
@@ -192,7 +193,7 @@ class ContainerEngine(context: Context) {
         var s = ""
         for (i in start until start + len) {
             val c = b[i].toInt().toChar()
-            if (c == ' '.char || c == '\u0000') break
+            if (c == ' ' || c == '\u0000') break
             s += c
         }
         return try {
