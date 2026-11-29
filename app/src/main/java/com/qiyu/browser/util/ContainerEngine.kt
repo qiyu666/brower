@@ -155,22 +155,22 @@ class ContainerEngine(context: Context) {
         }
     }
 
-    private fun readFull(is: InputStream, buf: ByteArray): Boolean {
+    private fun readFull(ins: InputStream, buf: ByteArray): Boolean {
         var off = 0
         while (off < buf.size) {
-            val n = is.read(buf, off, buf.size - off)
+            val n = ins.read(buf, off, buf.size - off)
             if (n < 0) return false
             off += n
         }
         return true
     }
 
-    private fun skipN(is: InputStream, n: Long) {
+    private fun skipN(ins: InputStream, n: Long) {
         var left = n
         val buf = ByteArray(4096)
         while (left > 0) {
             val toRead = minOf(left, buf.size.toLong()).toInt()
-            val r = is.read(buf, 0, toRead)
+            val r = ins.read(buf, 0, toRead)
             if (r < 0) break
             left -= r
         }

@@ -163,12 +163,12 @@ fun ContainerScreen(onBack: () -> Unit) {
                                 active = d
                                 out = ""
                                 cmd = ""
-                                scope.launch {
+                                scope.launch(Dispatchers.IO) {
                                     p.inputStream.bufferedReader().forEachLine { line ->
                                         main.post { out += line + "\n" }
                                     }
                                 }
-                                scope.launch {
+                                scope.launch(Dispatchers.IO) {
                                     p.errorStream.bufferedReader().forEachLine { line ->
                                         main.post { out += line + "\n" }
                                     }
