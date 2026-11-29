@@ -6,6 +6,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -804,49 +805,35 @@ private fun OverflowMenuSheet(
             }
             Spacer(Modifier.height(4.dp))
         }
-        val pagerState = rememberPagerState(pageCount = { rows.size })
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier.fillMaxWidth()
-        ) { page ->
+        BoxWithConstraints {
+            val pageW = maxWidth
             Row(
-                Modifier
+                modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .horizontalScroll(rememberScrollState())
             ) {
-                rows[page].forEachIndexed { c, def ->
-                    val g = page * 4 + c
-                    GridMenuItem(
-                        icon = def.icon,
-                        label = AppStrings.t(def.labelKey),
-                        accent = accentKeys.contains(def.key) || (def.key == "desktop_mode" && desktopActive),
-                        selected = selIndex == g,
-                        badge = if (reorderMode) g + 1 else null,
-                        modifier = Modifier.weight(1f),
-                        onClick = { if (reorderMode) onCellTap(g) else def.onClick() },
-                        onLongClick = { enterReorder() }
-                    )
+                rows.forEachIndexed { r, row ->
+                    Row(
+                        modifier = Modifier
+                            .width(pageW)
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        row.forEachIndexed { c, def ->
+                            val g = r * 4 + c
+                            GridMenuItem(
+                                icon = def.icon,
+                                label = AppStrings.t(def.labelKey),
+                                accent = accentKeys.contains(def.key) || (def.key == "desktop_mode" && desktopActive),
+                                selected = selIndex == g,
+                                badge = if (reorderMode) g + 1 else null,
+                                modifier = Modifier.weight(1f),
+                                onClick = { if (reorderMode) onCellTap(g) else def.onClick() },
+                                onLongClick = { enterReorder() }
+                            )
+                        }
+                        repeat((4 - row.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
+                    }
                 }
-                repeat((4 - rows[page].size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            repeat(rows.size) { i ->
-                Box(
-                    Modifier
-                        .size(if (i == pagerState.currentPage) 8.dp else 6.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (i == pagerState.currentPage) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
-                        )
-                )
-                if (i < rows.size - 1) Spacer(Modifier.width(6.dp))
             }
         }
     }
