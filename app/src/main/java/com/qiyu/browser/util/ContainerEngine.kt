@@ -119,6 +119,8 @@ class ContainerEngine(context: Context) {
                 env["LD_LIBRARY_PATH"] = pdir
                 env["PROOT_LOADER"] = "$pdir/loader"
                 env["PROOT_LOADER_32"] = "$pdir/loader32"
+                env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                env["HOME"] = "/root"
             }.start()
         } catch (e: Exception) {
             "!启动失败: " + (e.message ?: e.javaClass.simpleName)

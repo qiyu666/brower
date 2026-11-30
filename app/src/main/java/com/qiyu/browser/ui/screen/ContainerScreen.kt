@@ -172,7 +172,7 @@ fun ContainerScreen(onBack: () -> Unit) {
                                     scope.launch(Dispatchers.IO) {
                                         runCatching {
                                             val os = r.outputStream
-                                            os.write("echo '== 容器就绪 =='; uname -a; pwd; echo done\n".toByteArray())
+                                            os.write("echo '== 容器就绪 =='; cat /etc/os-release 2>/dev/null | head -1; echo PATH=$PATH; echo done\n".toByteArray())
                                             os.flush()
                                         }
                                     }
