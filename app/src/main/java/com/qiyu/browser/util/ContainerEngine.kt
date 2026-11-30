@@ -33,25 +33,18 @@ class ContainerEngine(context: Context) {
         DistroInfo("ubuntu", "container_ubuntu", "ubuntu-arm64.tar.gz", "container_size_u")
     )
 
-    private fun rootfsDir(id: String) = File(app.filesDir, "container/$id")
+    private fun rootfsDir(id: String) = File(app.noBackupFilesDir, "container/$id")
 
     /** rootfs 已就绪（解出 /bin）即视为可用。 */
     fun isReady(id: String): Boolean = File(rootfsDir(id), "bin").exists()
 
-    /** 把 assets 里的 proot 二进制拷到 filesDir 并加执行权限，返回其绝对路径。缺 assets 时返回空串。 */
-    @Synchronized
-    fun ensureProot(): String {
-        val target = File(app.filesDir, "bin/proot")
-        if (!target.exists()) {
-            try {
-                target.parentFile?.mkdirs()
-                app.assets.open("bin/proot").use { ins -> target.outputStream().use { ins.copyTo(it) } }
-            } catch (e: Exception) {
-                return ""
-            }
-        }
-        target.setExecutable(true, false)
-        return target.absolutePath
+    /**
+     * proot 必须从 nativeLibraryDir 执行：targetSdk>=29 时 SELinux 禁止 execve 应用私有目录中的文件，
+     * 而 APK 的 lib*.so（extractNativeLibs=true）会解到只读且可执行的 nativeLibraryDir。
+     */
+    private fun prootPath(): String {
+        val f = File(app.applicationInfo.nativeLibraryDir, "libproot.so")
+        return if (f.exists()) f.absolutePath else ""
     }
 
     /** 下载 + 解压某发行版 rootfs。onProgress 0..100（IO 线程回调，调用方需切主线程更新 UI）。返回是否成功。 */
@@ -89,20 +82,20 @@ class ContainerEngine(context: Context) {
             }
         }
 
-    /** 起一个 proot shell（指定发行版）。调用方负责 stdin/stdout 与 destroy。proot 缺失时返回 null。 */
-    fun launchShell(info: DistroInfo): Process? {
-        val proot = ensureProot()
-        if (proot.isEmpty()) return null
+    /** 起一个 proot shell。返回 Process 或失败原因（以 "!" 开头）供界面提示。 */
+    fun launchShell(info: DistroInfo): Any {
+        val proot = prootPath()
+        if (proot.isEmpty()) return "!proot 缺失（libproot.so 未随 APK 安装）"
         val rootfs = rootfsDir(info.id)
-        if (!File(rootfs, "bin").exists()) return null
+        if (!File(rootfs, "bin").exists()) return "!rootfs 未就绪，请先重新下载"
         return try {
             ProcessBuilder(
                 proot, "-0", "-r", rootfs.absolutePath,
                 "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/tmp",
                 "-w", "/", "/bin/sh"
-            ).directory(rootfs).start()
+            ).redirectErrorStream(true).start()
         } catch (e: Exception) {
-            null
+            "!启动失败: " + (e.message ?: e.javaClass.simpleName)
         }
     }
 

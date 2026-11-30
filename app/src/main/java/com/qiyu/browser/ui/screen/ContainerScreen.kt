@@ -159,21 +159,22 @@ fun ContainerScreen(onBack: () -> Unit) {
                             }
                         },
                         onEnter = {
-                            val p = engine.launchShell(d)
-                            if (p != null) {
-                                proc = p
-                                active = d
-                                out = ""
-                                cmd = ""
-                                scope.launch(Dispatchers.IO) {
-                                    p.inputStream.bufferedReader().forEachLine { line ->
-                                        main.post { out += line + "\n" }
+                            when (val r = engine.launchShell(d)) {
+                                is Process -> {
+                                    proc = r
+                                    active = d
+                                    out = ""
+                                    cmd = ""
+                                    scope.launch(Dispatchers.IO) {
+                                        r.inputStream.bufferedReader().forEachLine { line ->
+                                            main.post { out += line + "\n" }
+                                        }
                                     }
                                 }
-                                scope.launch(Dispatchers.IO) {
-                                    p.errorStream.bufferedReader().forEachLine { line ->
-                                        main.post { out += line + "\n" }
-                                    }
+                                else -> {
+                                    active = d
+                                    out = (r as String).removePrefix("!") + "\n"
+                                    cmd = ""
                                 }
                             }
                         }
