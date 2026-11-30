@@ -39,12 +39,32 @@ class ContainerEngine(context: Context) {
     fun isReady(id: String): Boolean = File(rootfsDir(id), "bin").exists()
 
     /**
-     * proot 必须从 nativeLibraryDir 执行：targetSdk>=29 时 SELinux 禁止 execve 应用私有目录中的文件，
-     * 而 APK 的 lib*.so（extractNativeLibs=true）会解到只读且可执行的 nativeLibraryDir。
+     * proot 运行时：targetSdk 已降到 28，允许从应用数据目录 execve，
+     * 故把 Termux 的 proot + loader + 运行库从 assets 解压到 filesDir 后直接执行。
+     * （Termux fork 带 seccomp SIGSYS 处理器，不会被 Android seccomp 杀掉）
      */
-    private fun prootPath(): String {
-        val f = File(app.applicationInfo.nativeLibraryDir, "libproot.so")
-        return if (f.exists()) f.absolutePath else ""
+    private val prootFiles = arrayOf("proot", "loader", "loader32", "libtalloc.so.2", "libandroid-shmem.so")
+
+    private fun prootDir(): File = File(app.filesDir, "container/proot")
+
+    @Synchronized
+    private fun ensureProot(): String {
+        val dir = prootDir()
+        val proot = File(dir, "proot")
+        if (!proot.exists()) {
+            try {
+                dir.mkdirs()
+                for (name in prootFiles) {
+                    app.assets.open("proot/$name").use { ins -> File(dir, name).outputStream().use { ins.copyTo(it) } }
+                }
+            } catch (e: Exception) {
+                return ""
+            }
+        }
+        File(dir, "proot").setExecutable(true, false)
+        File(dir, "loader").setExecutable(true, false)
+        File(dir, "loader32").setExecutable(true, false)
+        return proot.absolutePath
     }
 
     /** 下载 + 解压某发行版 rootfs。onProgress 0..100（IO 线程回调，调用方需切主线程更新 UI）。返回是否成功。 */
@@ -84,16 +104,22 @@ class ContainerEngine(context: Context) {
 
     /** 起一个 proot shell。返回 Process 或失败原因（以 "!" 开头）供界面提示。 */
     fun launchShell(info: DistroInfo): Any {
-        val proot = prootPath()
-        if (proot.isEmpty()) return "!proot 缺失（libproot.so 未随 APK 安装）"
+        val proot = ensureProot()
+        if (proot.isEmpty()) return "!proot 运行时缺失（assets/proot 未解出）"
         val rootfs = rootfsDir(info.id)
         if (!File(rootfs, "bin").exists()) return "!rootfs 未就绪，请先重新下载"
+        val pdir = prootDir().absolutePath
         return try {
             ProcessBuilder(
                 proot, "-0", "-r", rootfs.absolutePath,
-                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/tmp",
-                "-w", "/", "/bin/sh"
-            ).start()
+                "-b", "/dev", "-b", "/proc", "-b", "/sys",
+                "-w", "/", "--link2symlink", "/bin/sh"
+            ).apply {
+                val env = environment()
+                env["LD_LIBRARY_PATH"] = pdir
+                env["PROOT_LOADER"] = "$pdir/loader"
+                env["PROOT_LOADER_32"] = "$pdir/loader32"
+            }.start()
         } catch (e: Exception) {
             "!启动失败: " + (e.message ?: e.javaClass.simpleName)
         }
