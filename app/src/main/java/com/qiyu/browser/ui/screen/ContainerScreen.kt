@@ -113,13 +113,16 @@ fun ContainerScreen(onBack: () -> Unit) {
                 )
                 TextButton(onClick = {
                     val p = proc
-                    if (p != null) {
+                    val line = cmd
+                    if (p != null && line.isNotBlank()) {
+                        main.post { out += "$ " + line + "\n" }
                         scope.launch(Dispatchers.IO) {
                             try {
                                 val os = p.outputStream
-                                os.write((cmd + "\n").toByteArray())
+                                os.write((line + "\n").toByteArray())
                                 os.flush()
                             } catch (e: Exception) {
+                                main.post { out += "[写入失败: ${e.message}]\n" }
                             }
                         }
                         cmd = ""
@@ -163,12 +166,30 @@ fun ContainerScreen(onBack: () -> Unit) {
                                 is Process -> {
                                     proc = r
                                     active = d
-                                    out = ""
                                     cmd = ""
+                                    out = "[已启动 ${AppStrings.t(d.labelKey)}，正在连接…]\n"
+                                    // 启动自动探测：跑一条命令验证 shell 是否真的起来了
                                     scope.launch(Dispatchers.IO) {
-                                        r.inputStream.bufferedReader().forEachLine { line ->
-                                            main.post { out += line + "\n" }
+                                        runCatching {
+                                            val os = r.outputStream
+                                            os.write("echo '== 容器就绪 =='; uname -a; pwd; echo done\n".toByteArray())
+                                            os.flush()
                                         }
+                                    }
+                                    scope.launch(Dispatchers.IO) {
+                                        runCatching {
+                                            r.inputStream.bufferedReader().forEachLine { l -> main.post { out += l + "\n" } }
+                                        }
+                                        main.post { out += "[输出流已关闭]\n" }
+                                    }
+                                    scope.launch(Dispatchers.IO) {
+                                        runCatching {
+                                            r.errorStream.bufferedReader().forEachLine { l -> main.post { out += l + "\n" } }
+                                        }
+                                    }
+                                    scope.launch(Dispatchers.IO) {
+                                        val code = runCatching { r.waitFor() }.getOrDefault(-1)
+                                        main.post { out += "[进程已结束，退出码 $code]\n" }
                                     }
                                 }
                                 else -> {

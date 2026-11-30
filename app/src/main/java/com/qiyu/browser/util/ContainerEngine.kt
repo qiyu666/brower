@@ -93,7 +93,7 @@ class ContainerEngine(context: Context) {
                 proot, "-0", "-r", rootfs.absolutePath,
                 "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/tmp",
                 "-w", "/", "/bin/sh"
-            ).redirectErrorStream(true).start()
+            ).start()
         } catch (e: Exception) {
             "!启动失败: " + (e.message ?: e.javaClass.simpleName)
         }
