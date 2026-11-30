@@ -113,6 +113,10 @@ class ContainerEngine(context: Context) {
             GZIPInputStream(gz).buffered().use { tar ->
                 val block = ByteArray(512)
                 var zeroBlocks = 0
+                var longName: String? = null
+                var longLink: String? = null
+                var paxPath: String? = null
+                var paxLink: String? = null
                 while (readFull(tar, block)) {
                     if (isZeroBlock(block)) {
                         zeroBlocks++
@@ -120,40 +124,91 @@ class ContainerEngine(context: Context) {
                         continue
                     }
                     zeroBlocks = 0
-                    val name = strAt(block, 0, 100)
-                    if (name.isEmpty()) continue
                     val type = block[156].toInt().toChar()
                     val size = octalAt(block, 124, 12)
                     val mode = octalAt(block, 100, 8)
-                    val linkTarget = if (type == '1') strAt(block, 157, 100) else ""
+                    if (type == 'L') {
+                        longName = readStringData(tar, size).trimEnd('\u0000', '\n')
+                        skipN(tar, padFor(size)); continue
+                    }
+                    if (type == 'K') {
+                        longLink = readStringData(tar, size).trimEnd('\u0000', '\n')
+                        skipN(tar, padFor(size)); continue
+                    }
+                    if (type == 'x' || type == 'X') {
+                        val d = readStringData(tar, size)
+                        parsePax(d, "path")?.let { paxPath = it }
+                        parsePax(d, "linkpath")?.let { paxLink = it }
+                        skipN(tar, padFor(size)); continue
+                    }
+                    if (type == 'g') {
+                        skipN(tar, size); skipN(tar, padFor(size)); continue
+                    }
+
+                    var name = strAt(block, 0, 100)
+                    val prefix = strAt(block, 345, 155)
+                    if (prefix.isNotEmpty()) name = "$prefix/$name"
+                    var link = strAt(block, 157, 100)
+                    longName?.let { name = it }
+                    longLink?.let { link = it }
+                    paxPath?.let { name = it }
+                    paxLink?.let { link = it }
+                    longName = null; longLink = null; paxPath = null; paxLink = null
+                    if (name.isEmpty()) { skipN(tar, size); skipN(tar, padFor(size)); continue }
+
                     val target = File(dest, name)
                     target.parentFile?.mkdirs()
-                    when (type) {
-                        '2' -> target.mkdirs()
-                        '1' -> try {
-                            if (target.exists()) target.delete()
-                            Os.symlink(linkTarget, target.absolutePath)
-                        } catch (e: Exception) {
-                        }
-                        else -> {
-                            val data = ByteArray(size.toInt())
-                            var off = 0
-                            while (off < data.size) {
-                                val n = tar.read(data, off, data.size - off)
-                                if (n < 0) break
-                                off += n
+                    val regular = (type == '0' || type == '\u0000' || type == '7')
+                    try {
+                        when {
+                            type == '5' -> target.mkdirs()
+                            type == '2' -> { if (target.exists()) target.delete(); Os.symlink(link, target.absolutePath) }
+                            type == '1' -> {
+                                if (target.exists()) target.delete()
+                                val src = File(dest, link)
+                                try { Os.link(src.absolutePath, target.absolutePath) }
+                                catch (e: Exception) { try { src.copyTo(target, overwrite = true) } catch (_: Exception) {} }
                             }
-                            target.writeBytes(data)
-                            if ((mode and 0x400) != 0L || (mode and 0x100) != 0L || (mode and 0x010) != 0L) {
-                                target.setExecutable(true, false)
+                            regular -> {
+                                val data = ByteArray(size.toInt())
+                                var off = 0
+                                while (off < data.size) { val n = tar.read(data, off, data.size - off); if (n < 0) break; off += n }
+                                target.writeBytes(data)
+                                if ((mode and 0x49L) != 0L) target.setExecutable(true, false)
                             }
                         }
-                    }
-                    val pad = (512L - (size % 512L)) % 512L
-                    skipN(tar, pad)
+                    } catch (e: Exception) {}
+                    if (!regular) skipN(tar, size)
+                    skipN(tar, padFor(size))
                 }
             }
         }
+    }
+
+    private fun padFor(size: Long): Long = (512L - (size % 512L)) % 512L
+
+    private fun readStringData(tar: InputStream, size: Long): String {
+        if (size <= 0) return ""
+        val data = ByteArray(size.toInt())
+        var off = 0
+        while (off < data.size) { val n = tar.read(data, off, data.size - off); if (n < 0) break; off += n }
+        return String(data, 0, off, Charsets.UTF_8)
+    }
+
+    private fun parsePax(data: String, key: String): String? {
+        if (data.isEmpty()) return null
+        var i = 0
+        val pfx = "$key="
+        while (i < data.length) {
+            var j = i
+            while (j < data.length && data[j] != ' ') j++
+            val len = data.substring(i, j).toIntOrNull() ?: return null
+            if (len <= 0 || i + len > data.length) break
+            val rec = data.substring(j + 1, i + len).trimEnd('\n')
+            if (rec.startsWith(pfx)) return rec.substring(pfx.length)
+            i += len
+        }
+        return null
     }
 
     private fun readFull(ins: InputStream, buf: ByteArray): Boolean {
