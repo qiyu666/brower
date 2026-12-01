@@ -3,6 +3,8 @@ package com.qiyu.browser.ui.screen
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusRequester
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -12,17 +14,22 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.*
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qiyu.browser.util.AppStrings
 import com.qiyu.browser.util.ContainerEngine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -41,8 +48,21 @@ fun ContainerScreen(onBack: () -> Unit) {
     var cmd by remember { mutableStateOf("") }
     var proc by remember { mutableStateOf<Process?>(null) }
     var tick by remember { mutableIntStateOf(0) }
+    val focusReq = remember { FocusRequester() }
+    val termScroll = rememberScrollState()
 
     LaunchedEffect(Unit) { tick++ }
+    // 进终端后自动聚焦输入行（自动弹键盘）
+    LaunchedEffect(active) {
+        if (active != null) {
+            delay(500)
+            focusReq.requestFocus()
+        }
+    }
+    // 输出变化自动滚到最底部
+    LaunchedEffect(out) {
+        if (out.isNotEmpty()) termScroll.scrollTo(termScroll.maxValue)
+    }
 
     Column(
         Modifier
@@ -64,8 +84,8 @@ fun ContainerScreen(onBack: () -> Unit) {
         )
 
         if (active != null) {
-            // 终端
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopStart) {
+            // 终端输出（点一下可聚焦到下方输入行打字）
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomStart) {
                 Text(
                     out,
                     style = MaterialTheme.typography.bodyMedium,
@@ -74,26 +94,47 @@ fun ContainerScreen(onBack: () -> Unit) {
                     color = Color(0xFFE0E0E0),
                     modifier = Modifier
                         .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(termScroll)
                         .background(Color(0xFF101014))
                         .padding(10.dp)
+                        .clickable { focusReq.requestFocus() }
                 )
+            }
+            // 输入行：回车提交，无「运行」按钮；你打的命令会喂给前台程序（apt 的 y/n、sudo 等）
+            val send = {
+                val p = proc
+                val c = cmd
+                if (p != null && c.isNotBlank()) {
+                    out += "~ $ " + c + "\n"
+                    scope.launch(Dispatchers.IO) {
+                        runCatching {
+                            val os = p.outputStream
+                            os.write(c.toByteArray())
+                            os.write("\n".toByteArray())
+                            os.flush()
+                        }.onFailure { main.post { out += "[写入失败: ${it.message}]\n" } }
+                    }
+                    cmd = ""
+                }
             }
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(Color(0xFF1A1A20))
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .background(Color(0xFF101014))
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Text("~ $ ", color = Color(0xFF4FC3F7), fontFamily = FontFamily.Monospace, fontSize = 13.sp)
                 TextField(
                     cmd,
                     { cmd = it },
                     modifier = Modifier
                         .weight(1f)
-                        .background(Color.Transparent, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 6.dp),
+                        .focusRequester(focusReq)
+                        .background(Color.Transparent),
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { send() }),
                     colors = TextFieldDefaults.colors(
                         focusedTextColor = Color.White,
                         unfocusedTextColor = Color.White,
@@ -110,23 +151,6 @@ fun ContainerScreen(onBack: () -> Unit) {
                         color = Color.White
                     )
                 )
-                TextButton(onClick = {
-                    val p = proc
-                    val c = cmd
-                    if (p != null && c.isNotBlank()) {
-                        main.post { out += c + "\n" }
-                        scope.launch(Dispatchers.IO) {
-                            runCatching {
-                                val os = p.outputStream
-                                os.write(c.toByteArray())
-                                os.write("\n".toByteArray())
-                                os.write("echo __QYDONE__\n".toByteArray())
-                                os.flush()
-                            }.onFailure { main.post { out += "[写入失败: ${it.message}]\n" } }
-                        }
-                        cmd = ""
-                    }
-                }) { Text(AppStrings.t("container_run")) }
             }
         } else {
             LazyColumn(
@@ -167,13 +191,10 @@ fun ContainerScreen(onBack: () -> Unit) {
                                     active = d
                                     cmd = ""
                                     out = "~ $ "
-                                    // stdout：遇到哨兵 __QYDONE__ 就补一个提示符（= 命令跑完了）
+                                    // stdout：所有输出直接进终端
                                     scope.launch(Dispatchers.IO) {
                                         runCatching {
-                                            r.inputStream.bufferedReader().forEachLine { l ->
-                                                if (l == "__QYDONE__") main.post { out += "~ $ " }
-                                                else main.post { out += l + "\n" }
-                                            }
+                                            r.inputStream.bufferedReader().forEachLine { l -> main.post { out += l + "\n" } }
                                         }
                                     }
                                     scope.launch(Dispatchers.IO) {
