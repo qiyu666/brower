@@ -110,6 +110,7 @@ class ContainerEngine(context: Context) {
         val rootfs = rootfsDir(info.id)
         if (!File(rootfs, "bin").exists()) return "!rootfs 未就绪，请先重新下载"
         val pdir = prootDir().absolutePath
+        val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
         return try {
             ProcessBuilder(
                 proot, "-0", "-r", rootfs.absolutePath,
@@ -120,6 +121,7 @@ class ContainerEngine(context: Context) {
                 env["LD_LIBRARY_PATH"] = pdir
                 env["PROOT_LOADER"] = "$pdir/loader"
                 env["PROOT_LOADER_32"] = "$pdir/loader32"
+                env["PROOT_TMP_DIR"] = tmpDir.absolutePath
                 env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
                 env["HOME"] = "/root"
             }.start()
