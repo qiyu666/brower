@@ -3,9 +3,6 @@ package com.qiyu.browser.ui.screen
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusRequester
-import androidx.compose.foundation.FocusRequester
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -48,11 +45,8 @@ fun ContainerScreen(onBack: () -> Unit) {
     var proc by remember { mutableStateOf<Process?>(null) }
     var tick by remember { mutableIntStateOf(0) }
     val termScroll = rememberScrollState()
-    val focusReq = remember { FocusRequester() }
 
     LaunchedEffect(Unit) { tick++ }
-    // 进入终端后自动聚焦输入行，弹键盘可直接打字
-    LaunchedEffect(active) { if (active != null) focusReq.requestFocus() }
     // 输出变化自动滚到最底部
     LaunchedEffect(out) {
         if (out.isNotEmpty()) termScroll.scrollTo(termScroll.maxValue)
@@ -91,7 +85,6 @@ fun ContainerScreen(onBack: () -> Unit) {
                         .verticalScroll(termScroll)
                         .background(Color(0xFF101014))
                         .padding(10.dp)
-                        .clickable { focusReq.requestFocus() }
                 )
             }
             // 输入行：回车提交，无「运行」按钮；你打的命令会喂给前台程序（apt 的 y/n、sudo 等）
@@ -124,7 +117,6 @@ fun ContainerScreen(onBack: () -> Unit) {
                     { cmd = it },
                     modifier = Modifier
                         .weight(1f)
-                        .focusRequester(focusReq)
                         .background(Color.Transparent),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
