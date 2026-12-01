@@ -202,6 +202,10 @@ fun ContainerScreen(onBack: () -> Unit) {
                                     cmd = ""
                                 }
                             }
+                        },
+                        onClear = {
+                            engine.deleteContainer(d.id)
+                            tick++
                         }
                     )
                 }
@@ -226,7 +230,8 @@ private fun ContainerRow(
     isDl: Boolean,
     progress: Int,
     onDownload: () -> Unit,
-    onEnter: () -> Unit
+    onEnter: () -> Unit,
+    onClear: () -> Unit
 ) {
     Card(
         shape = RoundedCornerShape(14.dp),
@@ -248,7 +253,10 @@ private fun ContainerRow(
                     )
                 }
                 ready -> {
-                    TextButton(onClick = onEnter) { Text(AppStrings.t("container_enter")) }
+                    Row {
+                        TextButton(onClick = onEnter) { Text(AppStrings.t("container_enter")) }
+                        TextButton(onClick = onClear) { Text(AppStrings.t("container_clear")) }
+                    }
                 }
                 else -> {
                     TextButton(onClick = onDownload) { Text(AppStrings.t("container_download")) }

@@ -37,6 +37,7 @@ class ContainerEngine(context: Context) {
 
     /** rootfs 已就绪（解出 /bin）即视为可用。 */
     fun isReady(id: String): Boolean = File(rootfsDir(id), "bin").exists()
+    fun deleteContainer(id: String) { File(rootfsDir(id)).deleteRecursively() }
 
     /**
      * proot 运行时：targetSdk 已降到 28，允许从应用数据目录 execve，
