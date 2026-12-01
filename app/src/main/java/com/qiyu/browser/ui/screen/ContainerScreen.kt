@@ -3,7 +3,6 @@ package com.qiyu.browser.ui.screen
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -20,7 +19,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -28,7 +26,6 @@ import androidx.compose.ui.unit.sp
 import com.qiyu.browser.util.AppStrings
 import com.qiyu.browser.util.ContainerEngine
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -47,17 +44,9 @@ fun ContainerScreen(onBack: () -> Unit) {
     var cmd by remember { mutableStateOf("") }
     var proc by remember { mutableStateOf<Process?>(null) }
     var tick by remember { mutableIntStateOf(0) }
-    val focusManager = LocalFocusManager.current
     val termScroll = rememberScrollState()
 
     LaunchedEffect(Unit) { tick++ }
-    // 进终端后自动聚焦输入行（自动弹键盘）
-    LaunchedEffect(active) {
-        if (active != null) {
-            delay(500)
-            focusManager.requestFocus()
-        }
-    }
     // 输出变化自动滚到最底部
     LaunchedEffect(out) {
         if (out.isNotEmpty()) termScroll.scrollTo(termScroll.maxValue)
@@ -83,7 +72,7 @@ fun ContainerScreen(onBack: () -> Unit) {
         )
 
         if (active != null) {
-            // 终端输出（点一下可聚焦到下方输入行打字）
+            // 终端输出（可滚动；点下方输入行弹键盘打字）
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomStart) {
                 Text(
                     out,
@@ -96,7 +85,6 @@ fun ContainerScreen(onBack: () -> Unit) {
                         .verticalScroll(termScroll)
                         .background(Color(0xFF101014))
                         .padding(10.dp)
-                        .clickable { focusManager.requestFocus() }
                 )
             }
             // 输入行：回车提交，无「运行」按钮；你打的命令会喂给前台程序（apt 的 y/n、sudo 等）
