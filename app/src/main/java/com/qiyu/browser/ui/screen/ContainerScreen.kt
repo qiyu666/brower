@@ -86,7 +86,6 @@ fun ContainerScreen(onBack: () -> Unit) {
                     .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("$ ", color = Color(0xFF4FC3F7), fontFamily = FontFamily.Monospace, fontSize = 14.sp)
                 TextField(
                     cmd,
                     { cmd = it },
@@ -113,17 +112,17 @@ fun ContainerScreen(onBack: () -> Unit) {
                 )
                 TextButton(onClick = {
                     val p = proc
-                    val line = cmd
-                    if (p != null && line.isNotBlank()) {
-                        main.post { out += "$ " + line + "\n" }
+                    val c = cmd
+                    if (p != null && c.isNotBlank()) {
+                        main.post { out += c + "\n" }
                         scope.launch(Dispatchers.IO) {
-                            try {
+                            runCatching {
                                 val os = p.outputStream
-                                os.write((line + "\n").toByteArray())
+                                os.write(c.toByteArray())
+                                os.write("\n".toByteArray())
+                                os.write("echo __QYDONE__\n".toByteArray())
                                 os.flush()
-                            } catch (e: Exception) {
-                                main.post { out += "[写入失败: ${e.message}]\n" }
-                            }
+                            }.onFailure { main.post { out += "[写入失败: ${it.message}]\n" } }
                         }
                         cmd = ""
                     }
@@ -167,20 +166,15 @@ fun ContainerScreen(onBack: () -> Unit) {
                                     proc = r
                                     active = d
                                     cmd = ""
-                                    out = "[已启动 ${AppStrings.t(d.labelKey)}，正在连接…]\n"
-                                    // 启动自动探测：跑一条命令验证 shell 是否真的起来了
+                                    out = "$ "
+                                    // stdout：遇到哨兵 __QYDONE__ 就补一个提示符（= 命令跑完了）
                                     scope.launch(Dispatchers.IO) {
                                         runCatching {
-                                            val os = r.outputStream
-                                            os.write("echo '== 容器就绪 =='; cat /etc/os-release 2>/dev/null | head -1; echo PATH=\$PATH; echo done\n".toByteArray())
-                                            os.flush()
+                                            r.inputStream.bufferedReader().forEachLine { l ->
+                                                if (l == "__QYDONE__") main.post { out += "$ " }
+                                                else main.post { out += l + "\n" }
+                                            }
                                         }
-                                    }
-                                    scope.launch(Dispatchers.IO) {
-                                        runCatching {
-                                            r.inputStream.bufferedReader().forEachLine { l -> main.post { out += l + "\n" } }
-                                        }
-                                        main.post { out += "[输出流已关闭]\n" }
                                     }
                                     scope.launch(Dispatchers.IO) {
                                         runCatching {
@@ -189,7 +183,7 @@ fun ContainerScreen(onBack: () -> Unit) {
                                     }
                                     scope.launch(Dispatchers.IO) {
                                         val code = runCatching { r.waitFor() }.getOrDefault(-1)
-                                        main.post { out += "[进程已结束，退出码 $code]\n" }
+                                        main.post { out += "\n[进程已结束，退出码 $code] " }
                                     }
                                 }
                                 else -> {
