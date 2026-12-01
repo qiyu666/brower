@@ -130,6 +130,29 @@ class ContainerEngine(context: Context) {
         }
     }
 
+    /** 供真 PTY 终端（com.termux TerminalSession）调用：proot 可执行路径 + 参数 + 环境。 */
+    fun ptyCommand(id: String): Triple<String, Array<String>, Array<String>> {
+        val proot = ensureProot()
+        val rootfs = rootfsDir(id).absolutePath
+        val pdir = prootDir().absolutePath
+        val tmpDir = File(app.filesDir, "container/proot-tmp")
+        val args = arrayOf(
+            "-0", "-r", rootfs,
+            "-b", "/dev", "-b", "/proc", "-b", "/sys",
+            "-w", "/", "--link2symlink", "/bin/sh",
+        )
+        val env = arrayOf(
+            "LD_LIBRARY_PATH=$pdir",
+            "PROOT_LOADER=$pdir/loader",
+            "PROOT_LOADER_32=$pdir/loader32",
+            "PROOT_TMP_DIR=$tmpDir",
+            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "HOME=/root",
+            "TERM=xterm-256color",
+        )
+        return Triple(proot, args, env)
+    }
+
     // ---------- tar(.gz) 解压（ustar 最小实现：普通文件 / 目录 / 符号链接） ----------
 
     private fun extractTarGz(tgz: File, dest: File) {

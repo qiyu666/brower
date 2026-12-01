@@ -6,9 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.*
@@ -23,8 +21,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.view.AndroidView
 import com.qiyu.browser.util.AppStrings
 import com.qiyu.browser.util.ContainerEngine
+import com.qiyu.browser.util.PtyTerminal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -40,17 +40,12 @@ fun ContainerScreen(onBack: () -> Unit) {
     var downloading by remember { mutableStateOf<String?>(null) }
     var progress by remember { mutableStateOf(0) }
     var active by remember { mutableStateOf<ContainerEngine.DistroInfo?>(null) }
-    var out by remember { mutableStateOf("") }
+    var pty by remember { mutableStateOf<PtyTerminal?>(null) }
     var cmd by remember { mutableStateOf("") }
-    var proc by remember { mutableStateOf<Process?>(null) }
+    var seq by remember { mutableIntStateOf(0) }
     var tick by remember { mutableIntStateOf(0) }
-    val termScroll = rememberScrollState()
 
     LaunchedEffect(Unit) { tick++ }
-    // 输出变化自动滚到最底部
-    LaunchedEffect(out) {
-        if (out.isNotEmpty()) termScroll.scrollTo(termScroll.maxValue)
-    }
 
     Column(
         Modifier
@@ -61,8 +56,8 @@ fun ContainerScreen(onBack: () -> Unit) {
             title = { Text(AppStrings.t("container")) },
             navigationIcon = {
                 IconButton(onClick = {
-                    proc?.destroy()
-                    proc = null
+                    pty?.finish()
+                    pty = null
                     active = null
                     onBack()
                 }) {
@@ -71,72 +66,62 @@ fun ContainerScreen(onBack: () -> Unit) {
             }
         )
 
-        if (active != null) {
-            // 终端输出（可滚动；点下方输入行弹键盘打字）
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomStart) {
-                Text(
-                    out,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    color = Color(0xFFE0E0E0),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(termScroll)
-                        .background(Color(0xFF101014))
-                        .padding(10.dp)
-                )
-            }
-            // 输入行：回车提交，无「运行」按钮；你打的命令会喂给前台程序（apt 的 y/n、sudo 等）
-            val send = {
-                val p = proc
-                val c = cmd
-                if (p != null && c.isNotBlank()) {
-                    out += "~ $ " + c + "\n"
-                    scope.launch(Dispatchers.IO) {
-                        runCatching {
-                            val os = p.outputStream
-                            os.write(c.toByteArray())
-                            os.write("\n".toByteArray())
-                            os.flush()
-                        }.onFailure { main.post { out += "[写入失败: ${it.message}]\n" } }
-                    }
-                    cmd = ""
-                }
-            }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFF101014))
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("~ $ ", color = Color(0xFF4FC3F7), fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-                TextField(
-                    cmd,
-                    { cmd = it },
-                    modifier = Modifier
-                        .weight(1f)
-                        .background(Color.Transparent),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { send() }),
-                    colors = TextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        cursorColor = Color(0xFF4FC3F7),
-                        focusedLabelColor = Color.White,
-                        unfocusedLabelColor = Color.White,
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent
-                    ),
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        fontFamily = FontFamily.Monospace,
-                        color = Color.White
+        if (active != null && pty != null) {
+            val p = pty!!
+            Column(Modifier.fillMaxWidth()) {
+                key(seq) {
+                    AndroidView(
+                        factory = { p.view(it) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .background(Color(0xFF000000))
                     )
-                )
+                }
+                // 额外按键（喂给 PTY）：退格/Tab/Esc/Ctrl-C/方向键
+                Row(
+                    Modifier.fillMaxWidth().background(Color(0xFF101014)).padding(horizontal = 6.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    TermKey("⌫") { p.send("\u007f") }
+                    TermKey("Tab") { p.send("\t") }
+                    TermKey("Esc") { p.send("\u001b") }
+                    TermKey("^C") { p.send("\u0003") }
+                    TermKey("↑") { p.send("\u001b[A") }
+                    TermKey("↓") { p.send("\u001b[B") }
+                    TermKey("←") { p.send("\u001b[D") }
+                    TermKey("→") { p.send("\u001b[C") }
+                }
+                // 输入行：回车把命令喂进终端（真 tty，apt 能问 [Y/n]、nano 能全屏）
+                Row(
+                    Modifier.fillMaxWidth().background(Color(0xFF101014)).padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextField(
+                        cmd,
+                        { cmd = it },
+                        modifier = Modifier.weight(1f).background(Color.Transparent),
+                        singleLine = true,
+                        placeholder = { Text("输入命令，回车执行", color = Color(0xFF555555), fontFamily = FontFamily.Monospace) },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { p.send(cmd + "\n"); cmd = "" }),
+                        colors = TextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            cursorColor = Color(0xFF4FC3F7),
+                            focusedLabelColor = Color.White,
+                            unfocusedLabelColor = Color.White,
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent
+                        ),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            fontFamily = FontFamily.Monospace,
+                            color = Color.White
+                        )
+                    )
+                }
             }
         } else {
             LazyColumn(
@@ -171,37 +156,10 @@ fun ContainerScreen(onBack: () -> Unit) {
                             }
                         },
                         onEnter = {
-                            when (val r = engine.launchShell(d)) {
-                                is Process -> {
-                                    proc = r
-                                    active = d
-                                    cmd = ""
-                                    out = ""
-                                    // stdout：所有输出直接进终端
-                                    scope.launch(Dispatchers.IO) {
-                                        runCatching {
-                                            r.inputStream.bufferedReader().forEachLine { l -> main.post { out += l + "\n" } }
-                                        }
-                                    }
-                                    scope.launch(Dispatchers.IO) {
-                                        runCatching {
-                                            r.errorStream.bufferedReader().forEachLine { l ->
-                                                if (l.startsWith("proot warning")) return@forEachLine
-                                                main.post { out += l + "\n" }
-                                            }
-                                        }
-                                    }
-                                    scope.launch(Dispatchers.IO) {
-                                        val code = runCatching { r.waitFor() }.getOrDefault(-1)
-                                        main.post { out += "\n[进程已结束，退出码 $code] " }
-                                    }
-                                }
-                                else -> {
-                                    active = d
-                                    out = (r as String).removePrefix("!") + "\n"
-                                    cmd = ""
-                                }
-                            }
+                            active = d
+                            cmd = ""
+                            seq++
+                            pty = PtyTerminal(context, d)
                         },
                         onClear = {
                             engine.deleteContainer(d.id)
@@ -263,5 +221,21 @@ private fun ContainerRow(
                 }
             }
         }
+    }
+}
+
+/** 终端额外按键（退格/Tab/Esc/Ctrl-C/方向键等），点击把对应字节喂进 PTY。 */
+@Composable
+private fun TermKey(label: String, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.height(32.dp)
+    ) {
+        Text(
+            label,
+            color = Color(0xFF4FC3F7),
+            fontSize = 13.sp,
+            fontFamily = FontFamily.Monospace
+        )
     }
 }
