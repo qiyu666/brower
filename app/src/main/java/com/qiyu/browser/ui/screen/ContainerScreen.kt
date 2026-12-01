@@ -4,7 +4,6 @@ import android.os.Handler
 import android.os.Looper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusRequester
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -19,9 +18,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -48,7 +47,7 @@ fun ContainerScreen(onBack: () -> Unit) {
     var cmd by remember { mutableStateOf("") }
     var proc by remember { mutableStateOf<Process?>(null) }
     var tick by remember { mutableIntStateOf(0) }
-    val focusReq = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
     val termScroll = rememberScrollState()
 
     LaunchedEffect(Unit) { tick++ }
@@ -56,7 +55,7 @@ fun ContainerScreen(onBack: () -> Unit) {
     LaunchedEffect(active) {
         if (active != null) {
             delay(500)
-            focusReq.requestFocus()
+            focusManager.requestFocus()
         }
     }
     // 输出变化自动滚到最底部
@@ -97,7 +96,7 @@ fun ContainerScreen(onBack: () -> Unit) {
                         .verticalScroll(termScroll)
                         .background(Color(0xFF101014))
                         .padding(10.dp)
-                        .clickable { focusReq.requestFocus() }
+                        .clickable { focusManager.requestFocus() }
                 )
             }
             // 输入行：回车提交，无「运行」按钮；你打的命令会喂给前台程序（apt 的 y/n、sudo 等）
@@ -130,7 +129,6 @@ fun ContainerScreen(onBack: () -> Unit) {
                     { cmd = it },
                     modifier = Modifier
                         .weight(1f)
-                        .focusRequester(focusReq)
                         .background(Color.Transparent),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
