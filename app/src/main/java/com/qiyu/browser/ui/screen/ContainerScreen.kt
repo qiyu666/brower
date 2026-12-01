@@ -176,7 +176,7 @@ fun ContainerScreen(onBack: () -> Unit) {
                                     proc = r
                                     active = d
                                     cmd = ""
-                                    out = "~ $ "
+                                    out = ""
                                     // stdout：所有输出直接进终端
                                     scope.launch(Dispatchers.IO) {
                                         runCatching {
