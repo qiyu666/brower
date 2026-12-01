@@ -166,19 +166,22 @@ fun ContainerScreen(onBack: () -> Unit) {
                                     proc = r
                                     active = d
                                     cmd = ""
-                                    out = "$ "
+                                    out = "~ $ "
                                     // stdout：遇到哨兵 __QYDONE__ 就补一个提示符（= 命令跑完了）
                                     scope.launch(Dispatchers.IO) {
                                         runCatching {
                                             r.inputStream.bufferedReader().forEachLine { l ->
-                                                if (l == "__QYDONE__") main.post { out += "$ " }
+                                                if (l == "__QYDONE__") main.post { out += "~ $ " }
                                                 else main.post { out += l + "\n" }
                                             }
                                         }
                                     }
                                     scope.launch(Dispatchers.IO) {
                                         runCatching {
-                                            r.errorStream.bufferedReader().forEachLine { l -> main.post { out += l + "\n" } }
+                                            r.errorStream.bufferedReader().forEachLine { l ->
+                                                if (l.startsWith("proot warning")) return@forEachLine
+                                                main.post { out += l + "\n" }
+                                            }
                                         }
                                     }
                                     scope.launch(Dispatchers.IO) {
