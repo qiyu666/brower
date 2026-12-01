@@ -87,4 +87,9 @@ dependencies {
     
     // SwipeRefreshLayout
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
+
+    // Termux 真终端（PTY + 终端渲染，容器功能用）
+    implementation("com.github.termux.termux-app:terminal-view:0.118.3")
+    implementation("com.github.termux.termux-app:terminal-emulator:0.118.3")
+    implementation("com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava")
 }
