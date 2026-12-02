@@ -20,9 +20,13 @@ class PtyTerminal(private val ctx: Context, distro: ContainerEngine.DistroInfo) 
 
     // 命令结束（shell 退出）时回调，让界面能复位
     @Volatile var onShellFinished: (() -> Unit)? = null
+    @Volatile private var currentView: TerminalView? = null
 
     private val sessionClient = object : TerminalSessionClient {
-        override fun onTextChanged(changedSession: TerminalSession) {}
+        override fun onTextChanged(changedSession: TerminalSession) {
+            // 有输出→让终端 View 下一帧重绘（实时刷新，否则只有命令结束时才偶然重绘）
+            currentView?.postInvalidateOnAnimation()
+        }
         override fun onTitleChanged(changedSession: TerminalSession) {}
         override fun onSessionFinished(finishedSession: TerminalSession) {
             main.post { onShellFinished?.invoke() }
@@ -80,6 +84,7 @@ class PtyTerminal(private val ctx: Context, distro: ContainerEngine.DistroInfo) 
         v.setTextSize((13 * context.resources.displayMetrics.density).toInt())
         v.setTerminalViewClient(viewClient)
         v.attachSession(session)
+        currentView = v
         return v
     }
 
