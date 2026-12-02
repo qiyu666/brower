@@ -135,7 +135,7 @@ class ContainerEngine(context: Context) {
         val proot = ensureProot()
         val rootfs = rootfsDir(id).absolutePath
         val pdir = prootDir().absolutePath
-        val tmpDir = File(app.filesDir, "container/proot-tmp")
+        val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
         val args = arrayOf(
             "-0", "-r", rootfs,
             "-b", "/dev", "-b", "/proc", "-b", "/sys",
