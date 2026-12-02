@@ -91,5 +91,5 @@ dependencies {
     // Termux 真终端（PTY + 终端渲染，容器功能用）
     implementation("com.github.termux.termux-app:terminal-view:0.118.3")
     implementation("com.github.termux.termux-app:terminal-emulator:0.118.3")
-    implementation("com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava")
+    implementation("com.google.guava:listenablefuture:1.0")
 }
