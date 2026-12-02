@@ -139,7 +139,7 @@ class ContainerEngine(context: Context) {
         val l2s = "$rootfs/.l2s"
         File(l2s).mkdirs()
         val args = arrayOf(
-            "-i", "0:0",
+            "--change-id=0:0",
             "-r", rootfs,
             "-b", "/dev", "-b", "/proc", "-b", "/sys",
             "-b", "$l2s:$l2s",
