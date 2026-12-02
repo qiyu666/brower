@@ -150,6 +150,16 @@ class ContainerEngine(context: Context) {
             "HOME=/root",
             "TERM=xterm-256color",
         )
+        // proot 伪装 root（-0）下，apt 默认会降权到 _apt 用户再跑 dpkg → dpkg 报"需要 superuser"；
+        // 写一份 apt 配置：用 root 沙箱 + 关管道/pdiffs（proot 下会卡）。写在 guest 里（宿主路径可写）。
+        if (id == "debian" || id == "ubuntu") {
+            val cdir = File(rootfsDir(id), "etc/apt/apt.conf.d").apply { mkdirs() }
+            File(cdir, "99proot").writeText(
+                "APT::Sandbox::User \"root\";\n" +
+                    "Acquire::http::Pipeline-Depth \"0\";\n" +
+                    "Acquire::PDiffs \"false\";\n"
+            )
+        }
         return Triple(proot, args, env)
     }
 
