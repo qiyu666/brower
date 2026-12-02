@@ -136,16 +136,23 @@ class ContainerEngine(context: Context) {
         val rootfs = rootfsDir(id).absolutePath
         val pdir = prootDir().absolutePath
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
+        val l2s = "$rootfs/.l2s"
+        File(l2s).mkdirs()
         val args = arrayOf(
-            "-0", "-r", rootfs,
+            "-i", "0:0",
+            "-r", rootfs,
             "-b", "/dev", "-b", "/proc", "-b", "/sys",
-            "-w", "/", "--link2symlink", "/bin/sh",
+            "-b", "$l2s:$l2s",
+            "--kill-on-exit",
+            "-w", "/", "--link2symlink",
+            "/bin/sh", "-l",
         )
         val env = arrayOf(
             "LD_LIBRARY_PATH=$pdir",
             "PROOT_LOADER=$pdir/loader",
             "PROOT_LOADER_32=$pdir/loader32",
             "PROOT_TMP_DIR=$tmpDir",
+            "PROOT_L2S_DIR=$l2s",
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "HOME=/root",
             "TERM=xterm-256color",
