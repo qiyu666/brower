@@ -75,6 +75,9 @@ class PtyTerminal(private val ctx: Context, distro: ContainerEngine.DistroInfo) 
     /** 生成终端 View（挂到 Compose 里）。View 被布局定尺寸时会自动起 PTY 子进程。 */
     fun view(context: Context): TerminalView {
         val v = TerminalView(context, null)
+        // 关键：mRenderer 是懒初始化的，必须在布局前 setTextSize 建好渲染器，
+        // 否则 onSizeChanged→updateSize 读 mRenderer.mFontWidth 会 NPE。
+        v.setTextSize((13 * context.resources.displayMetrics.density).toInt())
         v.setTerminalViewClient(viewClient)
         v.attachSession(session)
         return v
