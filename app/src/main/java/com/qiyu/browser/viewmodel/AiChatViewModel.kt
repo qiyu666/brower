@@ -46,6 +46,9 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     private val _streamingText = MutableStateFlow("")
     val streamingText: StateFlow<String> = _streamingText
 
+    private val _streamingReasoning = MutableStateFlow("")
+    val streamingReasoning: StateFlow<String> = _streamingReasoning
+
     private val _streaming = MutableStateFlow(false)
     val streaming: StateFlow<Boolean> = _streaming
 
@@ -65,7 +68,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         scope.launch {
             _currentId.flatMapLatest { cid ->
                 val base: Flow<List<AiMessage>> = if (cid == null) emptyFlow() else conv.observeMessages(cid)
-                base.map { list -> list.map { ChatMessage(it.role, it.content, it.image) } }
+                base.map { list -> list.map { ChatMessage(it.role, it.content, it.image, it.reasoning) } }
             }.collect { _messages.value = it }
         }
         scope.launch {
@@ -148,6 +151,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         val p = effectiveProvider() ?: return
         _streaming.value = true
         _streamingText.value = ""
+        _streamingReasoning.value = ""
         job = scope.launch {
             val cid = _currentId.value ?: newId().also { _currentId.value = it }
             val isFirst = conv.getMessages(cid).isEmpty()
@@ -162,21 +166,37 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 val last = base.last()
                 base.dropLast(1) + ChatMessage(last.role, last.content, image)
             } else base
+            val reasoningBuilder = StringBuilder()
             try {
-                val full = AiClient.streamChat(p.baseUrl, p.apiKey, p.model, req) { d ->
-                    _streamingText.value += d
+                val full = AiClient.streamChat(
+                    p.baseUrl, p.apiKey, p.model, req,
+                    onDelta = { d -> _streamingText.value += d },
+                    onReasoning = { r ->
+                        reasoningBuilder.append(r)
+                        _streamingReasoning.value = reasoningBuilder.toString()
+                    }
+                )
+                val reasoning = reasoningBuilder.toString().ifEmpty { null }
+                if (full.isNotEmpty() || reasoning != null) {
+                    conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = full, reasoning = reasoning))
                 }
-                if (full.isNotEmpty()) conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = full))
             } catch (e: CancellationException) {
                 val partial = _streamingText.value
-                if (partial.isNotEmpty()) conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = partial))
+                val reasoning = reasoningBuilder.toString().ifEmpty { null }
+                if (partial.isNotEmpty() || reasoning != null) {
+                    conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = partial, reasoning = reasoning))
+                }
             } catch (e: Exception) {
                 val partial = _streamingText.value
-                if (partial.isNotEmpty()) conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = partial))
+                val reasoning = reasoningBuilder.toString().ifEmpty { null }
+                if (partial.isNotEmpty() || reasoning != null) {
+                    conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = partial, reasoning = reasoning))
+                }
                 _error.value = e.message ?: AppStrings.t("ai_error")
             } finally {
                 _streaming.value = false
                 _streamingText.value = ""
+                _streamingReasoning.value = ""
             }
         }
     }

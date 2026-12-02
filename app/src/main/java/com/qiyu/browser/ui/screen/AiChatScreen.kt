@@ -64,6 +64,7 @@ fun AiChatScreen(
     val vm: AiChatViewModel = viewModel()
     val messages by vm.messages.collectAsStateWithLifecycle()
     val streamingText by vm.streamingText.collectAsStateWithLifecycle()
+    val streamingReasoning by vm.streamingReasoning.collectAsStateWithLifecycle()
     val streaming by vm.streaming.collectAsStateWithLifecycle()
     val error by vm.error.collectAsStateWithLifecycle()
     val conversations by vm.conversations.collectAsStateWithLifecycle()
@@ -163,9 +164,9 @@ fun AiChatScreen(
                                 val m = messages.getOrNull(i)
                                 if (m != null) {
                                     if (m.role == "user") UserBubble(m.content, m.image) { viewImage = it }
-                                    else AssistantBubble(m.content)
+                                    else AssistantBubble(m.content, m.reasoning)
                                 } else {
-                                    StreamingBubble(streamingText)
+                                    StreamingBubble(streamingText, streamingReasoning)
                                 }
                             }
                         }
@@ -441,34 +442,80 @@ private fun UserBubble(content: String, image: String? = null, onImageClick: ((S
 }
 
 @Composable
-private fun AssistantBubble(content: String) {
+private fun ThinkingBlock(reasoning: String, defaultExpanded: Boolean = false) {
+    var expanded by remember { mutableStateOf(defaultExpanded) }
+    Column(
+        modifier = Modifier
+            .widthIn(max = 440.dp)
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Filled.ExpandMore, null, Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+            Spacer(Modifier.width(4.dp))
+            Text(AppStrings.t("ai_reasoning"), style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            Spacer(Modifier.weight(1f))
+            Text(if (expanded) "−" else "+", style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+        }
+        if (expanded) {
+            Text(
+                reasoning,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun AssistantBubble(content: String, reasoning: String? = null) {
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalAlignment = Alignment.Start) {
+        if (!reasoning.isNullOrBlank()) {
+            ThinkingBlock(reasoning)
+            Spacer(Modifier.height(6.dp))
+        }
         Column(
             modifier = Modifier
                 .widthIn(max = 440.dp)
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
-            MarkdownText(content)
+            if (content.isNotBlank()) MarkdownText(content)
         }
     }
 }
 
 @Composable
-private fun StreamingBubble(text: String) {
+private fun StreamingBubble(text: String, reasoning: String = "") {
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalAlignment = Alignment.Start) {
+        if (reasoning.isNotBlank()) {
+            ThinkingBlock(reasoning, defaultExpanded = true)
+            Spacer(Modifier.height(6.dp))
+        }
         if (text.isBlank()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-            ) {
-                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(8.dp))
-                Text(AppStrings.t("ai_thinking"), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+            if (reasoning.isBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(8.dp))
+                    Text(AppStrings.t("ai_thinking"), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                }
             }
         } else {
             Column(

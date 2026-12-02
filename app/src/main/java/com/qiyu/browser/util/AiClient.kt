@@ -94,13 +94,17 @@ object AiClient {
                     if (data == "[DONE]") break
                     try {
                         val obj = JSONObject(data)
-                        val delta = obj.optJSONArray("choices")
-                            ?.optJSONObject(0)
-                            ?.optJSONObject("delta")
-                            ?.optString("content", "") ?: ""
-                        if (delta.isNotEmpty()) {
-                            sb.append(delta)
-                            onDelta(delta)
+                        val deltaObj = obj.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
+                        if (deltaObj != null) {
+                            // 推理模型先出思考过程（reasoning_content/reasoning），再出正文（content）
+                            val reasoning = deltaObj.optString("reasoning_content", "")
+                                .ifEmpty { deltaObj.optString("reasoning", "") }
+                            if (reasoning.isNotEmpty()) onReasoning(reasoning)
+                            val content = deltaObj.optString("content", "")
+                            if (content.isNotEmpty()) {
+                                sb.append(content)
+                                onDelta(content)
+                            }
                         }
                     } catch (e: Exception) {
                         // 忽略单条格式错误

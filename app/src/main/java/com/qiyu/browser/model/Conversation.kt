@@ -19,5 +19,6 @@ data class AiMessage(
     val role: String,
     val content: String,
     val image: String? = null,
+    val reasoning: String? = null,
     val createdAt: Long = System.currentTimeMillis()
 )

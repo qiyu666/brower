@@ -4,5 +4,6 @@ package com.qiyu.browser.model
 data class ChatMessage(
     val role: String,
     val content: String,
-    val image: String? = null
+    val image: String? = null,
+    val reasoning: String? = null
 )
