@@ -1,6 +1,5 @@
 package com.qiyu.browser.ui.screen
 
-import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.foundation.background
@@ -72,12 +71,12 @@ fun ContainerScreen(onBack: () -> Unit) {
             Column(Modifier.fillMaxWidth()) {
                 key(seq) {
                     AndroidView(
-                        factory = { ctx: Context -> p.view(ctx) },
+                        factory = { p.view(it) },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
                             .background(Color(0xFF000000)),
-                        update = { _, _ -> }
+                        update = { _ -> }
                     )
                 }
                 // 额外按键（喂给 PTY）：退格/Tab/Esc/Ctrl-C/方向键
