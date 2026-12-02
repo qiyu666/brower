@@ -36,13 +36,14 @@ object AiClient {
             }
         }
 
-    /** 流式对话：逐块回调 [onDelta]，返回全文；取消时抛 CancellationException。 */
+    /** 流式对话：逐块回调 [onDelta]（正文）+ [onReasoning]（思考过程），返回全文；取消时抛 CancellationException。 */
     suspend fun streamChat(
         baseUrl: String,
         apiKey: String,
         model: String,
         messages: List<ChatMessage>,
-        onDelta: (String) -> Unit
+        onDelta: (String) -> Unit,
+        onReasoning: (String) -> Unit = { }
     ): String = withContext(Dispatchers.IO) {
         val conn = URL(normalize(baseUrl) + "/chat/completions").openConnection() as HttpURLConnection
         conn.connectTimeout = 20_000
