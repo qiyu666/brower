@@ -68,9 +68,9 @@ class PtyTerminal(private val ctx: Context, distro: ContainerEngine.DistroInfo) 
         override fun logStackTrace(tag: String, e: Exception) {}
     }
 
-    private val (shellPath, args, env) = engine.ptyCommand(distro.id)
+    private val pc = engine.ptyCommand(distro.id)
 
-    val session: TerminalSession = TerminalSession(shellPath, "/", args, env, 100, sessionClient)
+    val session: TerminalSession = TerminalSession(pc.first, "/", pc.second, pc.third, 100, sessionClient)
 
     /** 生成终端 View（挂到 Compose 里）。View 被布局定尺寸时会自动起 PTY 子进程。 */
     fun view(context: Context): TerminalView {
