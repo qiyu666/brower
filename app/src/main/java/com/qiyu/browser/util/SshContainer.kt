@@ -54,11 +54,11 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
             val (pubText, privPath) = try {
                 keys()
             } catch (e: Exception) {
-                onResult("!生成 SSH 密钥失败: " + (e.message ?: e.javaClass.simpleName))
+                onResult?.invoke("!生成 SSH 密钥失败: " + (e.message ?: e.javaClass.simpleName))
                 return@Thread
             }
             val proot = engine.launchSshd(distro, pubText)
-            if (proot is String) { onResult("!$proot"); return@Thread }
+            if (proot is String) { onResult?.invoke("!$proot"); return@Thread }
             sshdProc = proot as Process
             var last = ""
             for (i in 1..30) {
@@ -85,9 +85,9 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
                             if (n > 0) onOutput?.invoke(String(buf, 0, n, Charsets.UTF_8))
                         }
                         onOutput?.invoke("\n[会话结束]\n")
-                        onResult("closed")
+                        onResult?.invoke("closed")
                     }.also { it.isDaemon = true; it.start() }
-                    onResult("connected")
+                    onResult?.invoke("connected")
                     return@Thread
                 } catch (e: Exception) {
                     last = e.message ?: e.javaClass.simpleName
@@ -95,7 +95,7 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
                     Thread.sleep(600)
                 }
             }
-            onResult("!SSH 连接失败: $last")
+            onResult?.invoke("!SSH 连接失败: $last")
         }.start()
     }
 
