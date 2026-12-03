@@ -3,6 +3,8 @@ package com.qiyu.browser.ui.screen
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -25,6 +27,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.qiyu.browser.util.AppStrings
 import com.qiyu.browser.util.ContainerEngine
 import com.qiyu.browser.util.PtyTerminal
+import com.qiyu.browser.util.SshContainer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -41,6 +44,9 @@ fun ContainerScreen(onBack: () -> Unit) {
     var progress by remember { mutableStateOf(0) }
     var active by remember { mutableStateOf<ContainerEngine.DistroInfo?>(null) }
     var pty by remember { mutableStateOf<PtyTerminal?>(null) }
+    var ssh by remember { mutableStateOf<SshContainer?>(null) }
+    var sshOut by remember { mutableStateOf("") }
+    var sshBusy by remember { mutableStateOf(false) }
     var cmd by remember { mutableStateOf("") }
     var seq by remember { mutableIntStateOf(0) }
     var tick by remember { mutableIntStateOf(0) }
@@ -58,6 +64,8 @@ fun ContainerScreen(onBack: () -> Unit) {
                 IconButton(onClick = {
                     pty?.finish()
                     pty = null
+                    ssh?.close()
+                    ssh = null
                     active = null
                     onBack()
                 }) {
@@ -66,7 +74,12 @@ fun ContainerScreen(onBack: () -> Unit) {
             }
         )
 
-        if (active != null && pty != null) {
+        when {
+            ssh != null -> {
+                val s = ssh!!
+                SshTerminalPanel(s, sshOut, onSend = { s.send(it) }, onClose = { s.close(); ssh = null })
+            }
+            active != null && pty != null -> {
             val p = pty!!
             Column(Modifier.fillMaxWidth()) {
                 key(seq) {
@@ -124,7 +137,8 @@ fun ContainerScreen(onBack: () -> Unit) {
                     )
                 }
             }
-        } else {
+            }
+            else -> {
             LazyColumn(
                 Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(16.dp),
@@ -162,6 +176,16 @@ fun ContainerScreen(onBack: () -> Unit) {
                             seq++
                             pty = PtyTerminal(context, d)
                         },
+                        onSsh = {
+                            active = d
+                            sshOut = "[连接中：装 openssh-server（首次）+ 启 sshd + 连 127.0.0.1:2222...\n]"
+                            sshBusy = true
+                            val s = SshContainer(context, engine)
+                            s.onOutput = { txt -> main.post { sshOut = (sshOut + txt).takeLast(200_000) } }
+                            s.onResult = { msg -> main.post { sshBusy = false; sshOut = (sshOut + msg + "\n").takeLast(200_000) } }
+                            ssh = s
+                            s.connect(d.id)
+                        },
                         onClear = {
                             engine.deleteContainer(d.id)
                             tick++
@@ -178,6 +202,7 @@ fun ContainerScreen(onBack: () -> Unit) {
                 }
             }
         }
+        }
     }
 }
 
@@ -190,6 +215,7 @@ private fun ContainerRow(
     progress: Int,
     onDownload: () -> Unit,
     onEnter: () -> Unit,
+    onSsh: () -> Unit,
     onClear: () -> Unit
 ) {
     Card(
@@ -214,6 +240,7 @@ private fun ContainerRow(
                 ready -> {
                     Row {
                         TextButton(onClick = onEnter) { Text(AppStrings.t("container_enter")) }
+                        TextButton(onClick = onSsh) { Text("SSH") }
                         TextButton(onClick = onClear) { Text(AppStrings.t("container_clear")) }
                     }
                 }
@@ -238,5 +265,59 @@ private fun TermKey(label: String, onClick: () -> Unit) {
             fontSize = 13.sp,
             fontFamily = FontFamily.Monospace
         )
+    }
+}
+
+/** SSH 终端面板（root+pty 会话）：输出 + 输入行 + 额外按键 + 断开。 */
+@Composable
+private fun SshTerminalPanel(
+    ssh: SshContainer,
+    output: String,
+    onSend: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    val sc = remember { ScrollState(0) }
+    var inText by remember { mutableStateOf("") }
+    LaunchedEffect(output) { sc.scrollTo(sc.maxValue) }
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF000000))) {
+            Column(Modifier.fillMaxSize().verticalScroll(sc).padding(6.dp)) {
+                Text(output, color = Color(0xFFE0E0E0), fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().background(Color(0xFF101014)).padding(horizontal = 6.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            TermKey("⌫") { onSend("\u007f") }
+            TermKey("^C") { onSend("\u0003") }
+            TermKey("↑") { onSend("\u001b[A") }
+            TermKey("↓") { onSend("\u001b[B") }
+            TermKey("断开") { onClose() }
+        }
+        Row(
+            Modifier.fillMaxWidth().background(Color(0xFF101014)).padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextField(
+                inText,
+                { inText = it },
+                modifier = Modifier.weight(1f).background(Color.Transparent),
+                singleLine = true,
+                placeholder = { Text("root@容器，回车执行（apt 能装）", color = Color(0xFF555555), fontFamily = FontFamily.Monospace) },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { onSend(inText + "\n"); inText = "" }),
+                colors = TextFieldDefaults.colors(
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    cursorColor = Color(0xFF4FC3F7),
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent
+                ),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace, color = Color.White)
+            )
+        }
     }
 }

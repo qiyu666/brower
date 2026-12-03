@@ -129,6 +129,53 @@ class ContainerEngine(context: Context) {
         }
     }
 
+    /**
+     * 起容器内 sshd（root 管道 proot）：装 openssh-server + 配 authorized_keys/hostkey + exec sshd。
+     * 返回持久 Process（调用方持有；断开时 kill）。失败返回字符串。
+     */
+    fun launchSshd(id: String, pubkey: String): Any {
+        val proot = ensureProot()
+        if (proot.isEmpty()) return "!proot 运行时缺失"
+        val rootfs = rootfsDir(id)
+        if (!File(rootfs, "bin").exists()) return "!rootfs 未就绪，请先重新下载"
+        val pdir = prootDir().absolutePath
+        val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
+        val pub = pubkey.replace("\n", "").replace("\r", "").replace("\t", "").trim().replace("\"", "")
+        val isDeb = id == "debian" || id == "ubuntu"
+        val install = if (isDeb) {
+            "apt-get update -y >/dev/null 2>&1; DEBIAN_FRONTEND=noninteractive apt-get install -y -o Acquire::http::Pipeline-Depth=0 -o Acquire::PDiffs=false openssh-server >/dev/null 2>&1"
+        } else {
+            "apk add --no-cache openssh-server >/dev/null 2>&1 || apk add --no-cache openssh >/dev/null 2>&1"
+        }
+        val script = """
+            if ! command -v /usr/sbin/sshd >/dev/null 2>&1; then $install; fi
+            mkdir -p /root/.ssh /var/empty
+            echo "$pub" >> /root/.ssh/authorized_keys
+            chmod 700 /root/.ssh; chmod 600 /root/.ssh/authorized_keys
+            ssh-keygen -A 2>/dev/null
+            exec /usr/sbin/sshd -p 2222 -o "PermitRootLogin yes" -o "PubkeyAuthentication yes" -o "PasswordAuthentication no"
+        """.trimIndent()
+        return try {
+            ProcessBuilder(
+                proot, "-0", "-r", rootfs.absolutePath,
+                "-b", "/dev", "-b", "/proc", "-b", "/sys",
+                "-w", "/", "--link2symlink",
+                "/bin/sh", "-c", script
+            ).apply {
+                val env = environment()
+                env["LD_LIBRARY_PATH"] = pdir
+                env["PROOT_LOADER"] = "$pdir/loader"
+                env["PROOT_LOADER_32"] = "$pdir/loader32"
+                env["PROOT_TMP_DIR"] = tmpDir.absolutePath
+                env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                env["HOME"] = "/root"
+                redirectErrorStream(true)
+            }.start()
+        } catch (e: Exception) {
+            "!启动 sshd 失败: " + (e.message ?: e.javaClass.simpleName)
+        }
+    }
+
     /** 供真 PTY 终端（com.termux TerminalSession）调用：proot 可执行路径 + 参数 + 环境。 */
     fun ptyCommand(id: String): Triple<String, Array<String>, Array<String>> {
         val proot = ensureProot()
