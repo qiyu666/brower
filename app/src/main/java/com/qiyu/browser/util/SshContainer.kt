@@ -1,70 +1,70 @@
 package com.qiyu.browser.util
 
 import android.content.Context
-import android.util.Log
 import com.jcraft.jsch.Channel
 import com.jcraft.jsch.JSch
+import com.jcraft.jsch.JSchException
 import com.jcraft.jsch.KeyPair
-import com.jcraft.jsch.KeyPairGenerator
-import com.jcraft.jsch.PushableInputStream
-import java.io.ByteArrayInputStream
-import java.io.File
 import java.io.InputStream
+import java.io.File
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 /**
- * 内置 SSH 客户端：连容器内的 sshd（root+pty）。
- * 思路：proot 走管道（ProcessBuilder）能伪装 root → 容器里跑 sshd → App 用 JSch 连 127.0.0.1 → 得到 root 的 pty 会话（可 apt 装软件、可交互）。
+ * 内置 SSH 客户端：连容器内 sshd（root+pty）。
+ * proot 走管道（ProcessBuilder）能伪装 root → 容器里跑 sshd → App 用 JSch 连 127.0.0.1 → 得到 root 的 pty 会话（可 apt 装软件、可交互）。
+ * 用 com.github.mwiede:jsch 2.x 的 API（KeyPair.genKeyPair / writeOpenSSHv1PrivateKey / addIdentity(path)）。
  */
 class SshContainer(private val ctx: Context, private val engine: ContainerEngine) {
 
     private companion object {
         const val PORT = 2222
-        const val TAG = "SshContainer"
     }
 
-    // 生成/缓存的 SSH 密钥（root 的 authorized_keys 认这把公钥）
     private val sshDir = File(ctx.filesDir, "container/ssh")
-    private fun keypair(): KeyPair {
+
+    /** 生成/缓存密钥，返回（公钥文本, 私钥文件路径）。 */
+    private fun keys(): Pair<String, String> {
+        val priv = File(sshDir, "id_rsa")
         val pub = File(sshDir, "id_rsa.pub")
-        val pri = File(sshDir, "id_rsa")
-        if (pub.exists() && pri.exists()) return KeyPair(pub.readText(), pri.readText())
-        val gen = KeyPairGenerator.getInstance("RSA")
-        val kp = gen.generate(2048)
-        sshDir.mkdirs()
-        pri.writeText(kp.private.toString())
-        pub.writeText(kp.public.toString())
-        return kp
+        if (!priv.exists() || !pub.exists()) {
+            sshDir.mkdirs()
+            val jsch = JSch()
+            val kp = KeyPair.genKeyPair(jsch, KeyPair.RSA)
+            kp.writeOpenSSHv1PrivateKey(priv.absolutePath)
+            kp.writePublicKey(pub.absolutePath, "qiyu")
+        }
+        return Pair(pub.readText().trim(), priv.absolutePath)
     }
 
     private var sshdProc: Process? = null
     private var session: com.jcraft.jsch.Session? = null
     private var channel: Channel? = null
-    private var ptyIn: PtyInput? = null
+    private var ptyIn: QueueInput? = null
     private var readerThread: Thread? = null
 
     /** 输出回调（把 ssh 会话输出喂给 UI）。 */
     var onOutput: ((String) -> Unit)? = null
-
-    /** 结果回调。 */
+    /** 结果回调（connected / closed / 错误信息）。 */
     var onResult: ((String) -> Unit)? = null
 
-    /** 启动容器内 sshd（root 管道 proot 跑 setup + exec sshd），并 JSch 连上。异步（后台线程）。 */
+    /** 起 sshd（root 管道 proot）+ JSch 连，异步后台线程。 */
     fun connect(distro: String) {
         Thread {
-            val kp = keypair()
-            val pubText = kp.public.toString()
-            // 1. 起 sshd（持久进程：装 openssh-server + 配 authorized_keys/hostkey + exec sshd）
+            val (pubText, privPath) = try {
+                keys()
+            } catch (e: Exception) {
+                onResult("!生成 SSH 密钥失败: " + (e.message ?: e.javaClass.simpleName))
+                return@Thread
+            }
             val proot = engine.launchSshd(distro, pubText)
             if (proot is String) { onResult("!$proot"); return@Thread }
             sshdProc = proot as Process
-            // 2. JSch 连（sshd 起来要一会儿，重试）
             var last = ""
             for (i in 1..30) {
                 try {
                     val jsch = JSch()
-                    jsch.addIdentity("qiyu", kp.private.toString().toByteArray(), null, null)
+                    jsch.addIdentity(privPath)
                     val s = jsch.getSession("root", "127.0.0.1", PORT)
                     s.setConfig("StrictHostKeyChecking", "no")
                     s.setConfig("PreferredAuthentications", "publickey")
@@ -73,11 +73,10 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
                     val c = s.openChannel("pty-shell")
                     c.connect(5000)
                     channel = c
-                    val pin = PtyInput()
-                    ptyIn = pin
-                    c.setInputStream(pin)
+                    val qin = QueueInput()
+                    ptyIn = qin
+                    c.setInputStream(qin)
                     val inStream = c.getInputStream()
-                    // 读输出
                     readerThread = Thread {
                         val buf = ByteArray(4096)
                         while (true) {
@@ -85,7 +84,7 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
                             if (n < 0) break
                             if (n > 0) onOutput?.invoke(String(buf, 0, n, Charsets.UTF_8))
                         }
-                        onOutput?.invoke("\n[session 结束]\n")
+                        onOutput?.invoke("\n[会话结束]\n")
                         onResult("closed")
                     }.also { it.isDaemon = true; it.start() }
                     onResult("connected")
@@ -100,12 +99,12 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
         }.start()
     }
 
-    /** 把用户输入（命令）写进 pty 会话。 */
+    /** 把用户输入写进 pty 会话。 */
     fun send(text: String) {
         ptyIn?.push(text)
     }
 
-    /** 断开：关会话 + 杀 sshd 进程。 */
+    /** 断开：关会话 + 杀 sshd。 */
     fun close() {
         try { readerThread?.interrupt() } catch (_: Exception) {}
         try { channel?.disconnect() } catch (_: Exception) {}
@@ -113,21 +112,24 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
         readerThread = null
         channel = null
         session = null
+        ptyIn = null
         try { sshdProc?.destroy() } catch (_: Exception) {}
         sshdProc = null
-        ptyIn = null
     }
 
-    /** JSch 的 pty-shell 用 PushableInputStream；可主动 push 用户输入。 */
-    class PtyInput : PushableInputStream() {
-        private val q = LinkedBlockingQueue<String>()
-        fun push(s: String) { q.add(s) }
+    /** 普通 InputStream（可主动 push）：JSch 通道 stdin 用；用户输入 push 进来，read 阻塞等待。 */
+    class QueueInput : InputStream() {
+        private val q = LinkedBlockingQueue<ByteArray>()
+        fun push(s: String) { q.add(s.toByteArray(Charsets.UTF_8)) }
         override fun available(): Int = if (q.isEmpty()) 0 else 1
+        override fun read(): Int {
+            val b = q.poll(200, TimeUnit.MILLISECONDS) ?: return 0
+            return b[0].toInt() and 0xFF
+        }
         override fun read(b: ByteArray, off: Int, len: Int): Int {
-            val s = q.poll(200, TimeUnit.MILLISECONDS) ?: return 0
-            val bytes = s.toByteArray(Charsets.UTF_8)
-            val n = minOf(bytes.size, len)
-            System.arraycopy(bytes, 0, b, off, n)
+            val data = q.poll(200, TimeUnit.MILLISECONDS) ?: return 0
+            val n = minOf(data.size, len)
+            System.arraycopy(data, 0, b, off, n)
             return n
         }
     }
