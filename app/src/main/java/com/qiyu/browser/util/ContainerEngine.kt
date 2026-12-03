@@ -52,15 +52,14 @@ class ContainerEngine(context: Context) {
     private fun ensureProot(): String {
         val dir = prootDir()
         val proot = File(dir, "proot")
-        if (!proot.exists()) {
-            try {
-                dir.mkdirs()
-                for (name in prootFiles) {
-                    app.assets.open("proot/$name").use { ins -> File(dir, name).outputStream().use { ins.copyTo(it) } }
-                }
-            } catch (e: Exception) {
-                return ""
+        // 每次都覆盖：确保换新 proot 后老用户也能用到（之前旧 proot 残留会导致 uid 伪装失败）
+        try {
+            dir.mkdirs()
+            for (name in prootFiles) {
+                app.assets.open("proot/$name").use { ins -> File(dir, name).outputStream().use { ins.copyTo(it) } }
             }
+        } catch (e: Exception) {
+            if (!proot.exists()) return ""
         }
         File(dir, "proot").setExecutable(true, false)
         File(dir, "loader").setExecutable(true, false)
