@@ -153,6 +153,7 @@ class ContainerEngine(context: Context) {
             "PROOT_LOADER_32=$pdir/loader32",
             "PROOT_TMP_DIR=$tmpDir",
             "PROOT_L2S_DIR=$l2s",
+            "PROOT_NO_SECCOMP=1",
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "HOME=/root",
             "TERM=xterm-256color",
