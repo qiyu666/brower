@@ -92,4 +92,6 @@ dependencies {
     implementation("com.github.termux.termux-app:terminal-view:0.118.3")
     implementation("com.github.termux.termux-app:terminal-emulator:0.118.3")
     implementation("com.google.guava:listenablefuture:1.0")
+    // 内置 SSH 客户端：连容器内 sshd（root+pty）。
+    implementation("com.github.mwiede:jsch:2.28.9")
 }
