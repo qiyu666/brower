@@ -61,7 +61,7 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
             if (proot is String) { onResult?.invoke("!$proot"); return@Thread }
             sshdProc = proot as Process
             var last = ""
-            for (i in 1..30) {
+            for (i in 1..120) {
                 try {
                     val jsch = JSch()
                     jsch.addIdentity(privPath)
@@ -92,7 +92,7 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
                 } catch (e: Exception) {
                     last = e.message ?: e.javaClass.simpleName
                     try { session?.disconnect() } catch (_: Exception) {}
-                    Thread.sleep(600)
+                    Thread.sleep(1000)
                 }
             }
             onResult?.invoke("!SSH 连接失败: $last")
