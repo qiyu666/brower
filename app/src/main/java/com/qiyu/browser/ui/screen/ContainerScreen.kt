@@ -172,13 +172,7 @@ fun ContainerScreen(onBack: () -> Unit) {
                         },
                         onEnter = {
                             active = d
-                            cmd = ""
-                            seq++
-                            pty = PtyTerminal(context, d)
-                        },
-                        onSsh = {
-                            active = d
-                            sshOut = "[连接中：装 openssh-server（首次）+ 启 sshd + 连 127.0.0.1:2222...\n]"
+                            sshOut = "[连接中：启 sshd + 连 127.0.0.1:2222...]"
                             sshBusy = true
                             val s = SshContainer(context, engine)
                             s.onOutput = { txt -> main.post { sshOut = (sshOut + txt).takeLast(200_000) } }
@@ -215,7 +209,6 @@ private fun ContainerRow(
     progress: Int,
     onDownload: () -> Unit,
     onEnter: () -> Unit,
-    onSsh: () -> Unit,
     onClear: () -> Unit
 ) {
     Card(
@@ -240,7 +233,6 @@ private fun ContainerRow(
                 ready -> {
                     Row {
                         TextButton(onClick = onEnter) { Text(AppStrings.t("container_enter")) }
-                        TextButton(onClick = onSsh) { Text("SSH") }
                         TextButton(onClick = onClear) { Text(AppStrings.t("container_clear")) }
                     }
                 }
