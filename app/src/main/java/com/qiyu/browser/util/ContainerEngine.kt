@@ -164,7 +164,8 @@ PasswordAuthentication no
 UsePAM no
 SSHCFG
             ssh-keygen -A 2>/dev/null
-            exec /usr/sbin/sshd -D -p 2222 -o "ListenAddress 0.0.0.0" -o "PermitRootLogin prohibit-password" -o "PubkeyAuthentication yes" -o "PasswordAuthentication no" -o "UsePAM no"
+            echo "SETUP_OK 启动 sshd（-D -e 前台 + 日志转 stderr）"
+            exec /usr/sbin/sshd -D -e -p 2222 -o "ListenAddress 0.0.0.0" -o "PermitRootLogin prohibit-password" -o "PubkeyAuthentication yes" -o "PasswordAuthentication no" -o "UsePAM no" -o "HostKey /etc/ssh/ssh_host_ed25519_key" -o "HostKey /etc/ssh/ssh_host_rsa_key" -o "HostKey /etc/ssh/ssh_host_ecdsa_key"
         """.trimIndent()
         return try {
             ProcessBuilder(
