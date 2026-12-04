@@ -149,11 +149,20 @@ class ContainerEngine(context: Context) {
         }
         val script = """
             if ! command -v /usr/sbin/sshd >/dev/null 2>&1; then $install; fi
-            mkdir -p /root/.ssh /var/empty /run/sshd
+            mkdir -p /root/.ssh /var/empty /run/sshd /etc/ssh
             echo "$pub" >> /root/.ssh/authorized_keys
             chmod 700 /root/.ssh; chmod 600 /root/.ssh/authorized_keys
+            # 主配置缺失（新版 Debian sshd_config 可能是符号链接/分离，rootfs 里可能没有）就写一份
+            [ -f /etc/ssh/sshd_config ] || cat > /etc/ssh/sshd_config <<'SSHCFG'
+Port 2222
+ListenAddress 0.0.0.0
+PermitRootLogin prohibit-password
+PubkeyAuthentication yes
+PasswordAuthentication no
+UsePAM no
+SSHCFG
             ssh-keygen -A 2>/dev/null
-            exec /usr/sbin/sshd -p 2222 -o "ListenAddress 0.0.0.0" -o "PermitRootLogin prohibit-password" -o "PubkeyAuthentication yes" -o "PasswordAuthentication no" -o "UsePAM no"
+            exec /usr/sbin/sshd -D -p 2222 -o "ListenAddress 0.0.0.0" -o "PermitRootLogin prohibit-password" -o "PubkeyAuthentication yes" -o "PasswordAuthentication no" -o "UsePAM no"
         """.trimIndent()
         return try {
             ProcessBuilder(
