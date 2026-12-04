@@ -150,6 +150,8 @@ class ContainerEngine(context: Context) {
         val script = """
             if ! command -v /usr/sbin/sshd >/dev/null 2>&1; then $install; fi
             mkdir -p /root/.ssh /var/empty /run/sshd /etc/ssh
+            grep -q "^sshd:" /etc/passwd || echo "sshd:x:101:101:sshd:/run/sshd:/usr/sbin/nologin" >> /etc/passwd
+            grep -q "^sshd:" /etc/group  || echo "sshd:x:101:" >> /etc/group
             echo "$pub" >> /root/.ssh/authorized_keys
             chmod 700 /root/.ssh; chmod 600 /root/.ssh/authorized_keys
             # 主配置缺失（新版 Debian sshd_config 可能是符号链接/分离，rootfs 里可能没有）就写一份
