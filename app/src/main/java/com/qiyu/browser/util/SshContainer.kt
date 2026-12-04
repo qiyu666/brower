@@ -95,6 +95,18 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
                     Thread.sleep(1000)
                 }
             }
+            // 诊断：把 sshd 进程（setup + sshd）的输出 dump 出来，定位 sshd 为何没起来
+            try {
+                val so = sshdProc?.inputStream?.bufferedReader()
+                if (so != null) {
+                    var line = so.readLine()
+                    var n = 0
+                    while (line != null && n < 80) {
+                        onOutput?.invoke("[sshd] $line\n")
+                        line = so.readLine(); n++
+                    }
+                }
+            } catch (_: Exception) {}
             onResult?.invoke("!SSH 连接失败: $last")
         }.start()
     }

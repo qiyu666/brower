@@ -149,11 +149,11 @@ class ContainerEngine(context: Context) {
         }
         val script = """
             if ! command -v /usr/sbin/sshd >/dev/null 2>&1; then $install; fi
-            mkdir -p /root/.ssh /var/empty
+            mkdir -p /root/.ssh /var/empty /run/sshd
             echo "$pub" >> /root/.ssh/authorized_keys
             chmod 700 /root/.ssh; chmod 600 /root/.ssh/authorized_keys
             ssh-keygen -A 2>/dev/null
-            exec /usr/sbin/sshd -p 2222 -o "PermitRootLogin yes" -o "PubkeyAuthentication yes" -o "PasswordAuthentication no"
+            exec /usr/sbin/sshd -p 2222 -o "ListenAddress 0.0.0.0" -o "PermitRootLogin prohibit-password" -o "PubkeyAuthentication yes" -o "PasswordAuthentication no" -o "UsePAM no"
         """.trimIndent()
         return try {
             ProcessBuilder(
