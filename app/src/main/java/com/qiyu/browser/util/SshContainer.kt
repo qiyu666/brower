@@ -60,6 +60,15 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
             val proot = engine.launchSshd(distro, pubText)
             if (proot is String) { onResult?.invoke("!$proot"); return@Thread }
             sshdProc = proot as Process
+            // 实时显示 sshd 进程（setup/装包/sshd）的输出，避免看起来"卡住"
+            Thread {
+                val r = (sshdProc as Process).inputStream.bufferedReader()
+                var ln = r.readLine()
+                while (ln != null) {
+                    onOutput?.invoke("[sshd] $ln\n")
+                    ln = r.readLine()
+                }
+            }.apply { isDaemon = true; start() }
             var last = ""
             for (i in 1..120) {
                 try {
@@ -95,18 +104,6 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
                     Thread.sleep(1000)
                 }
             }
-            // 诊断：把 sshd 进程（setup + sshd）的输出 dump 出来，定位 sshd 为何没起来
-            try {
-                val so = sshdProc?.inputStream?.bufferedReader()
-                if (so != null) {
-                    var line = so.readLine()
-                    var n = 0
-                    while (line != null && n < 80) {
-                        onOutput?.invoke("[sshd] $line\n")
-                        line = so.readLine(); n++
-                    }
-                }
-            } catch (_: Exception) {}
             onResult?.invoke("!SSH 连接失败: $last")
         }.start()
     }
