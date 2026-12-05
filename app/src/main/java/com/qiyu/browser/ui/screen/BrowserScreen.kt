@@ -728,28 +728,28 @@ private fun OverflowMenuSheet(
         MenuDef("incognito", Icons.Filled.Face, "incognito", onIncognito),
     )
 
+    var reorderMode by remember { mutableStateOf(false) }
     var orderState by remember { mutableStateOf<List<String>?>(null) }
-    var dragging by remember { mutableStateOf<String?>(null) }
-    var dropTarget by remember { mutableStateOf<String?>(null) }
-    val cellPos = remember { mutableStateMapOf<String, IntOffset>() }
-    val cellRect = remember { mutableStateMapOf<String, Rect>() }
+    var selIndex by remember { mutableIntStateOf(-1) }
 
     val activeOrder = orderState ?: menuOrder
     val ordered = activeOrder.mapNotNull { k -> defs.firstOrNull { it.key == k } }
         .let { it + defs.filter { d -> d.key !in activeOrder } }
     val indexByDef = ordered.withIndex().associate { (i, d) -> d to i }
 
-    fun doMove(from: String, to: String) {
-        if (from == to) return
-        val list = (orderState ?: menuOrder).toMutableList()
-        val all = (list + defs.map { it.key }.filter { it !in list }).toMutableList()
-        val fi = all.indexOf(from); val ti = all.indexOf(to)
-        if (fi < 0 || ti < 0) return
-        all.removeAt(fi); all.add(ti, from)
-        orderState = all
+    fun enterReorder() {
+        if (!reorderMode) { orderState = menuOrder; reorderMode = true; selIndex = -1 }
     }
-    fun persist() { orderState?.let { onMenuOrderChanged(it) }; orderState = null; dragging = null; dropTarget = null; onDone() }
-    fun resetAll() { onMenuOrderReset(); orderState = null; dragging = null; dropTarget = null }
+    fun finishReorder() {
+        orderState?.let { onMenuOrderChanged(it) }; orderState = null; selIndex = -1; reorderMode = false; onDone()
+    }
+    fun resetReorder() { onMenuOrderReset(); orderState = null; selIndex = -1; reorderMode = false }
+    fun onCellTap(index: Int) {
+        if (selIndex < 0) { selIndex = index; return }
+        val list = (orderState ?: menuOrder).toMutableList()
+        val tmp = list[selIndex]; list[selIndex] = list[index]; list[index] = tmp
+        orderState = list; selIndex = index
+    }
 
 
     Column(
@@ -767,17 +767,19 @@ private fun OverflowMenuSheet(
                 .align(Alignment.CenterHorizontally)
         )
         Spacer(Modifier.height(12.dp))
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(AppStrings.t("menu_reorder_hint"), modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-            TextButton(onClick = { resetAll() }) { Text(AppStrings.t("menu_reset")) }
-            TextButton(onClick = { persist() }) { Text(AppStrings.t("menu_reorder_done")) }
+        if (reorderMode) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(AppStrings.t("menu_reorder_hint"), modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                TextButton(onClick = { resetReorder() }) { Text(AppStrings.t("menu_reset")) }
+                TextButton(onClick = { finishReorder() }) { Text(AppStrings.t("menu_reorder_done")) }
+            }
+            Spacer(Modifier.height(4.dp))
         }
-        Spacer(Modifier.height(4.dp))
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
             ordered.chunked(4).forEachIndexed { rowIdx, subRow ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
@@ -787,10 +789,11 @@ private fun OverflowMenuSheet(
                             icon = def.icon,
                             label = AppStrings.t(def.labelKey),
                             accent = g < 4 || (def.key == "desktop_mode" && desktopActive),
-                            dragged = dragging == def.key,
-                            dropTarget = dropTarget == def.key,
-                            badge = if (dragging != null || dropTarget != null) g + 1 else null,
-                            modifier = Modifier.weight(1f).then(drag(def.key) { def.onClick() })
+                            selected = selIndex == g,
+                            badge = if (reorderMode) g + 1 else null,
+                            modifier = Modifier.weight(1f),
+                            onClick = { if (reorderMode) onCellTap(g) else def.onClick() },
+                            onLongClick = { enterReorder() }
                         )
                     }
                     repeat((4 - subRow.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
@@ -810,20 +813,18 @@ private fun GridMenuItem(
     label: String,
     accent: Boolean = false,
     modifier: Modifier = Modifier,
-    dragged: Boolean = false,
-    dropTarget: Boolean = false,
-    badge: Int? = null
+    selected: Boolean = false,
+    badge: Int? = null,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
 ) {
     Column(
         modifier = modifier
             .background(
-                when {
-                    dragged -> MaterialTheme.colorScheme.primaryContainer
-                    dropTarget -> MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-                    else -> Color.Transparent
-                },
+                if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                 RoundedCornerShape(12.dp)
             )
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(vertical = 10.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -831,7 +832,7 @@ private fun GridMenuItem(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (accent || dragged) MaterialTheme.colorScheme.primary
+                tint = if (accent || selected) MaterialTheme.colorScheme.primary
                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
                 modifier = Modifier.size(24.dp)
             )
