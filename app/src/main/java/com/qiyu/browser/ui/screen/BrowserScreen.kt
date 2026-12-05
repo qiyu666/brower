@@ -15,13 +15,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.input.pointer.PointerInputChange
-import androidx.compose.ui.input.pointer.changedToUp
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.LayoutCoordinates
-import android.os.SystemClock
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Close
@@ -36,7 +29,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -759,33 +751,6 @@ private fun OverflowMenuSheet(
     fun persist() { orderState?.let { onMenuOrderChanged(it) }; orderState = null; dragging = null; dropTarget = null; onDone() }
     fun resetAll() { onMenuOrderReset(); orderState = null; dragging = null; dropTarget = null }
 
-    fun Modifier.drag(key: String, tap: () -> Unit): Modifier =
-        this.onGloballyPositioned { lc -> cellPos[key] = lc.positionInRoot(); cellRect[key] = lc.boundsInRoot() }
-            .pointerInput(key) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val t0 = SystemClock.uptimeMillis()
-                    var isDrag = false; var cancelled = false
-                    while (true) {
-                        val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: continue
-                        if (c.changedToUp()) break
-                        if (!isDrag && !cancelled) {
-                            if ((c.position - down.position).distance > 24f) cancelled = true
-                            else if (SystemClock.uptimeMillis() - t0 > 400) {
-                                isDrag = true; c.press(); dragging = key; orderState = orderState ?: menuOrder
-                            }
-                        }
-                        if (isDrag) {
-                            c.consume()
-                            val p0 = cellPos[key] ?: IntOffset(0, 0)
-                            val fr = Offset(p0.x + c.position.x, p0.y + c.position.y)
-                            dropTarget = cellRect.entries.firstOrNull { it.value.contains(fr) }?.key
-                        }
-                    }
-                    if (isDrag) { dropTarget?.let { doMove(key, it) }; dragging = null; dropTarget = null }
-                    else if (!cancelled) tap()
-                }
-            }
 
     Column(
         Modifier
