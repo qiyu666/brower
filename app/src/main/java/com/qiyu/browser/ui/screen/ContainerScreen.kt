@@ -267,16 +267,26 @@ private fun SshTerminalPanel(ssh: SshContainer, onClose: () -> Unit) {
     val main = remember { Handler(Looper.getMainLooper()) }
     val webRef = remember { mutableStateOf<WebView?>(null) }
     var ready by remember { mutableStateOf(false) }
+    val pending = remember { java.util.concurrent.ConcurrentLinkedQueue<String>() }
 
-    fun writeB64(b64: String) {
-        webRef.value?.evaluateJavascript("window.termWrite('" + b64 + "')", null)
+    fun flushToWebView(wv: WebView) {
+        var item = pending.poll()
+        while (item != null) {
+            wv.evaluateJavascript("window.termWrite('$item')", null)
+            item = pending.poll()
+        }
+    }
+    fun emit(b64: String) {
+        val wv = webRef.value
+        if (ready && wv != null) wv.evaluateJavascript("window.termWrite('$b64')", null)
+        else pending.offer(b64)
     }
 
     LaunchedEffect(ssh) {
-        ssh.onOutput = { b64 -> main.post { if (ready) writeB64(b64) } }
+        ssh.onOutput = { b64 -> main.post { emit(b64) } }
         ssh.onResult = { msg ->
             main.post {
-                if (ready) writeB64(android.util.Base64.encodeToString((msg + "\r\n").toByteArray(), android.util.Base64.NO_WRAP))
+                emit(android.util.Base64.encodeToString((msg + "\r\n").toByteArray(), android.util.Base64.NO_WRAP))
             }
         }
     }
@@ -286,9 +296,14 @@ private fun SshTerminalPanel(ssh: SshContainer, onClose: () -> Unit) {
             AndroidView(
                 factory = { c ->
                     WebView(c).apply {
+                        layoutParams = android.view.ViewGroup.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT)
                         setBackgroundColor(android.graphics.Color.BLACK)
                         settings.javaScriptEnabled = true
                         settings.allowFileAccess = true
+                        settings.allowFileAccessFromFileURLs = true
+                        settings.allowUniversalAccessFromFileURLs = true
                         settings.domStorageEnabled = true
                         settings.defaultTextEncodingName = "utf-8"
                         settings.setSupportZoom(false)
@@ -297,7 +312,8 @@ private fun SshTerminalPanel(ssh: SshContainer, onClose: () -> Unit) {
                         webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 ready = true
-                                webRef.value?.evaluateJavascript("window.termFit(); window.termFocus();", null)
+                                view?.evaluateJavascript("window.termFit(); window.termFocus();", null)
+                                flushToWebView(view!!)
                             }
                         }
                         loadUrl("file:///android_asset/terminal/terminal.html")

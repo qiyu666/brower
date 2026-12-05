@@ -34,6 +34,12 @@
   term.open(document.getElementById('term'));
   function doFit(){ try{ fit.fit(); }catch(e){} }
   doFit();
+  // xterm fit 有时要等 WebView 布局完成；前 5 秒每 0.5s 重 fit 一次，保证撑满
+  var fitTimer = setInterval(doFit, 500);
+  setTimeout(function(){ clearInterval(fitTimer); }, 6000);
+
+  // JS 报错回显到终端，方便定位
+  window.onerror = function(msg){ try{ term.write('\r\n[JS] ' + msg + '\r\n'); }catch(e){} };
 
   term.onData(function(d){ if(window.AppBridge && window.AppBridge.onData) window.AppBridge.onData(d); });
   term.onResize(function(sz){ if(window.AppBridge && window.AppBridge.onResize) window.AppBridge.onResize(sz.cols, sz.rows); });
