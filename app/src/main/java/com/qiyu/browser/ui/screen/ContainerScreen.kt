@@ -172,6 +172,8 @@ fun ContainerScreen(onBack: () -> Unit) {
                         },
                         onEnter = {
                             active = d
+                            ssh?.close()
+                            ssh = null
                             sshOut = "[连接中：启 sshd + 连 127.0.0.1:2222...]"
                             sshBusy = true
                             val s = SshContainer(context, engine)
