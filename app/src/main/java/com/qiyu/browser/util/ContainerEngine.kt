@@ -146,7 +146,7 @@ class ContainerEngine(context: Context) {
      * 起容器内 sshd（root 管道 proot）：装 openssh-server + 配 authorized_keys/hostkey + exec sshd。
      * 返回持久 Process（调用方持有；断开时 kill）。失败返回字符串。
      */
-    fun launchSshd(id: String, pubkey: String): Any {
+    fun launchSshd(id: String, pubkey: String, port: Int): Any {
         val proot = ensureProot()
         if (proot.isEmpty()) return "!proot 运行时缺失"
         val rootfs = rootfsDir(id)
@@ -169,7 +169,7 @@ class ContainerEngine(context: Context) {
             chmod 700 /root/.ssh; chmod 600 /root/.ssh/authorized_keys
             # 主配置缺失（新版 Debian sshd_config 可能是符号链接/分离，rootfs 里可能没有）就写一份
             [ -f /etc/ssh/sshd_config ] || cat > /etc/ssh/sshd_config <<'SSHCFG'
-Port 2222
+Port $port
 ListenAddress 0.0.0.0
 PermitRootLogin prohibit-password
 PubkeyAuthentication yes
@@ -178,7 +178,7 @@ UsePAM no
 SSHCFG
             ssh-keygen -A 2>/dev/null
             echo "SETUP_OK 启动 sshd（-D -e 前台 + 日志转 stderr）"
-            exec /usr/sbin/sshd -D -e -p 2222 -o "ListenAddress 0.0.0.0" -o "PermitRootLogin prohibit-password" -o "PubkeyAuthentication yes" -o "PasswordAuthentication no" -o "UsePAM no" -o "HostKey /etc/ssh/ssh_host_ed25519_key" -o "HostKey /etc/ssh/ssh_host_rsa_key" -o "HostKey /etc/ssh/ssh_host_ecdsa_key"
+            exec /usr/sbin/sshd -D -e -p $port -o "ListenAddress 0.0.0.0" -o "PermitRootLogin prohibit-password" -o "PubkeyAuthentication yes" -o "PasswordAuthentication no" -o "UsePAM no" -o "HostKey /etc/ssh/ssh_host_ed25519_key" -o "HostKey /etc/ssh/ssh_host_rsa_key" -o "HostKey /etc/ssh/ssh_host_ecdsa_key"
         """.trimIndent()
         return try {
             ProcessBuilder(

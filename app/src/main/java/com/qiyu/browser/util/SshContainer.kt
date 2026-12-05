@@ -17,10 +17,6 @@ import java.util.concurrent.TimeUnit
  */
 class SshContainer(private val ctx: Context, private val engine: ContainerEngine) {
 
-    private companion object {
-        const val PORT = 2222
-    }
-
     private val sshDir = File(ctx.filesDir, "container/ssh")
 
     /** 生成/缓存密钥，返回（公钥文本, 私钥文件路径）。 */
@@ -57,7 +53,8 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
                 onResult?.invoke("!生成 SSH 密钥失败: " + (e.message ?: e.javaClass.simpleName))
                 return@Thread
             }
-            val proot = engine.launchSshd(distro, pubText)
+            val port = 22000 + (0..4000).random()
+            val proot = engine.launchSshd(distro, pubText, port)
             if (proot is String) { onResult?.invoke("!$proot"); return@Thread }
             sshdProc = proot as Process
             // 实时显示 sshd 进程（setup/装包/sshd）的输出，避免看起来"卡住"
@@ -74,12 +71,12 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
                 try {
                     val jsch = JSch()
                     jsch.addIdentity(privPath)
-                    val s = jsch.getSession("root", "127.0.0.1", PORT)
+                    val s = jsch.getSession("root", "127.0.0.1", port)
                     s.setConfig("StrictHostKeyChecking", "no")
                     s.setConfig("PreferredAuthentications", "publickey")
                     s.connect(15000)
                     session = s
-                    val c = s.openChannel("pty-shell")
+                    val c = s.openChannel("shell")
                     c.connect(15000)
                     channel = c
                     val qin = QueueInput()
