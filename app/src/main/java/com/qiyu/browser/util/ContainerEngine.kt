@@ -15,10 +15,15 @@ class ContainerEngine(context: Context) {
 
     private val app = context.applicationContext
 
-    /** 占位：rootfs 托管仓库（新仓库建好、3 个 tarball 传上去后，把这里换成真实 base URL）。 */
-    /** rootfs 托管仓库（需【公开】，否则 gh-proxy 与终端用户都下不到）；下载走 gh-proxy.com 加速。 */
-    private val rootfsBase =
-        "https://gh-proxy.com/" + "https://raw.githubusercontent.com/qiyu666/rootfs/main/"
+    /** rootfs 托管仓库（需【公开】）；下载依次试多个 gh 代理 + 直连兜底，哪个通用哪个。 */
+    private val rawBase = "https://raw.githubusercontent.com/qiyu666/rootfs/main/"
+    private val proxyPrefixes = listOf(
+        "https://gh-proxy.com/",
+        "https://ghproxy.net/",
+        "https://ghfast.top/",
+        "https://mirror.ghproxy.com/",
+        ""  // 直连
+    )
 
     data class DistroInfo(
         val id: String,
@@ -73,33 +78,41 @@ class ContainerEngine(context: Context) {
             val dlDir = File(app.filesDir, "container")
             dlDir.mkdirs()
             val tgz = File(dlDir, "dl-" + info.id + ".tar.gz")
-            try {
-                val conn = URL(rootfsBase + info.file).openConnection() as HttpURLConnection
-                conn.setRequestProperty("Accept-Encoding", "identity")
-                conn.connect()
-                if (conn.responseCode != 200) return@withContext false
-                val total = conn.contentLengthLong
-                conn.inputStream.use { ins ->
-                    tgz.outputStream().use { os ->
-                        val buf = ByteArray(8192)
-                        var done = 0L
-                        while (true) {
-                            val n = ins.read(buf)
-                            if (n < 0) break
-                            os.write(buf, 0, n)
-                            done += n
-                            if (total > 0) onProgress((done * 100 / total).toInt().coerceIn(0, 100))
+            var ok = false
+            // 依次试各代理/直连，哪个能下下来用哪个
+            for (prefix in proxyPrefixes) {
+                try {
+                    val conn = URL(prefix + rawBase + info.file).openConnection() as HttpURLConnection
+                    conn.connectTimeout = 15000
+                    conn.readTimeout = 30000
+                    conn.setRequestProperty("Accept-Encoding", "identity")
+                    conn.connect()
+                    if (conn.responseCode != 200) continue
+                    val total = conn.contentLengthLong
+                    conn.inputStream.use { ins ->
+                        tgz.outputStream().use { os ->
+                            val buf = ByteArray(65536)
+                            var done = 0L
+                            while (true) {
+                                val n = ins.read(buf)
+                                if (n < 0) break
+                                os.write(buf, 0, n)
+                                done += n
+                                if (total > 0) onProgress((done * 100 / total).toInt().coerceIn(0, 100))
+                            }
                         }
                     }
+                    val dest = rootfsDir(info.id)
+                    dest.deleteRecursively()
+                    extractTarGz(tgz, dest)
+                    tgz.delete()
+                    ok = File(dest, "bin").exists()
+                    break
+                } catch (e: Exception) {
+                    try { tgz.delete() } catch (_: Exception) {}
                 }
-                val dest = rootfsDir(info.id)
-                dest.deleteRecursively()
-                extractTarGz(tgz, dest)
-                tgz.delete()
-                File(dest, "bin").exists()
-            } catch (e: Exception) {
-                false
             }
+            ok
         }
 
     /** 起一个 proot shell。返回 Process 或失败原因（以 "!" 开头）供界面提示。 */
