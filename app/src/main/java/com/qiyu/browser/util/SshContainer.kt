@@ -80,7 +80,6 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
                     s.connect(15000)
                     session = s
                     val c = s.openChannel("pty-shell")
-                    c.setEnvVar("TERM", "xterm")
                     c.connect(15000)
                     channel = c
                     val qin = QueueInput()
