@@ -8,12 +8,9 @@
   html,body{margin:0;padding:0;height:100%;background:#0b0b0b;overflow:hidden;}
   #term{position:absolute;top:0;left:0;right:0;bottom:0;padding:4px;box-sizing:border-box;}
   .xterm{height:100%;}
-  #dbg{position:absolute;top:0;left:0;right:0;z-index:99999;color:#ff5555;font:11px monospace;
-       white-space:pre-wrap;margin:0;padding:4px;background:rgba(10,0,0,0.85);max-height:45%;overflow:auto;}
 </style>
 </head>
 <body>
-<pre id="dbg"></pre>
 <div id="term"></div>
 <script>
   /* 老版 WebView（Chromium<86）没有 Element.replaceChildren，xterm.js/FitAddon 依赖它 → 简易 polyfill */
@@ -27,50 +24,37 @@
           this.appendChild(n);
         }
       };
-    }
-    if (typeof Document !== 'undefined' && Document.prototype && !Document.prototype.replaceChildren) {
-      Document.prototype.replaceChildren = Element.prototype.replaceChildren;
+      if (typeof Document !== 'undefined' && Document.prototype) {
+        Document.prototype.replaceChildren = Element.prototype.replaceChildren;
+      }
     }
   })();
 </script>
 <script src="xterm.js"></script>
 <script src="addon-fit.js"></script>
 <script>
-  function dbg(m){ try{ var d=document.getElementById('dbg'); d.textContent += m + "\n"; }catch(e){} }
-  window.onerror = function(m,s,l,c){ dbg('ERR: '+m+' @'+l+':'+c); return false; };
-  try {
-    dbg('typeof Terminal = ' + (typeof Terminal) + ', FitAddon = ' + (typeof FitAddon));
-    if (typeof Terminal === 'undefined') {
-      dbg('xterm.js 未加载（script 没取到）');
-    } else {
-      var term = new Terminal({
-        cursorBlink: true, fontSize: 13, fontFamily: "Menlo, Consolas, monospace", scrollback: 3000,
-        theme: { background:"#0b0b0b", foreground:"#d0d0d0", cursor:"#4FC3F7" }
-      });
-      var fit = new FitAddon.FitAddon();
-      term.loadAddon(fit);
-      term.open(document.getElementById('term'));
-      function doFit(){ try{ fit.fit(); }catch(e){ dbg('fit异常:'+e); } }
-      doFit();
-      var fitTimer = setInterval(doFit, 500);
-      setTimeout(function(){ clearInterval(fitTimer); }, 6000);
-      term.onData(function(d){ if(window.AppBridge && window.AppBridge.onData) window.AppBridge.onData(d); });
-      term.onResize(function(sz){ if(window.AppBridge && window.AppBridge.onResize) window.AppBridge.onResize(sz.cols, sz.rows); });
-      function b64ToU8(b64){ var bin=atob(b64); var u8=new Uint8Array(bin.length); for(var i=0;i<bin.length;i++) u8[i]=bin.charCodeAt(i); return u8; }
-      window.termWrite = function(b64){ try{ term.write(b64ToU8(b64)); }catch(e){ dbg('write异常:'+e); } };
-      window.termFit = function(){ doFit(); };
-      window.termReset = function(){ term.reset(); };
-      window.termFocus = function(){ try{ term.focus(); }catch(e){} };
-      window.addEventListener('resize', doFit);
-      document.body.addEventListener('touchend', function(){ term.focus(); });
-      term.focus();
-      dbg('xterm OK cols=' + term.cols + ' rows=' + term.rows);
-      term.write('[终端就绪]\r\n');
-      setTimeout(function(){ if(window.AppBridge && window.AppBridge.onResize) window.AppBridge.onResize(term.cols, term.rows); }, 80);
-    }
-  } catch(e) {
-    dbg('EXC: ' + (e && e.message ? e.message : e));
-  }
+  var term = new Terminal({
+    cursorBlink: true, fontSize: 13, fontFamily: "Menlo, Consolas, monospace", scrollback: 3000,
+    theme: { background:"#0b0b0b", foreground:"#d0d0d0", cursor:"#4FC3F7" }
+  });
+  var fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(document.getElementById('term'));
+  function doFit(){ try{ fit.fit(); }catch(e){} }
+  doFit();
+  var fitTimer = setInterval(doFit, 500);
+  setTimeout(function(){ clearInterval(fitTimer); }, 6000);
+  term.onData(function(d){ if(window.AppBridge && window.AppBridge.onData) window.AppBridge.onData(d); });
+  term.onResize(function(sz){ if(window.AppBridge && window.AppBridge.onResize) window.AppBridge.onResize(sz.cols, sz.rows); });
+  function b64ToU8(b64){ var bin=atob(b64); var u8=new Uint8Array(bin.length); for(var i=0;i<bin.length;i++) u8[i]=bin.charCodeAt(i); return u8; }
+  window.termWrite = function(b64){ try{ term.write(b64ToU8(b64)); }catch(e){} };
+  window.termFit = doFit;
+  window.termReset = function(){ term.reset(); };
+  window.termFocus = function(){ try{ term.focus(); }catch(e){} };
+  window.addEventListener('resize', doFit);
+  document.body.addEventListener('touchend', function(){ term.focus(); });
+  term.focus();
+  setTimeout(function(){ if(window.AppBridge && window.AppBridge.onResize) window.AppBridge.onResize(term.cols, term.rows); }, 80);
 </script>
 </body>
 </html>
