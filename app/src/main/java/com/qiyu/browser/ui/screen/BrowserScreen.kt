@@ -554,6 +554,7 @@ fun BrowserScreen(
                     menuOrder = menuOrder,
                     onMenuOrderChanged = { settingsVM.setMenuOrder(it) },
                     onMenuOrderReset = { settingsVM.resetMenuOrder() },
+                    onDone = { showMenu = false },
                     onAiChat = {
                         onNavigateToAiChat()
                         showMenu = false
@@ -714,6 +715,7 @@ private fun OverflowMenuSheet(
     menuOrder: List<String>,
     onMenuOrderChanged: (List<String>) -> Unit,
     onMenuOrderReset: () -> Unit,
+    onDone: () -> Unit = {},
     onAiChat: () -> Unit,
     onContainer: () -> Unit
 ) {
@@ -754,7 +756,7 @@ private fun OverflowMenuSheet(
         all.removeAt(fi); all.add(ti, from)
         orderState = all
     }
-    fun persist() { orderState?.let { onMenuOrderChanged(it) }; orderState = null; dragging = null; dropTarget = null }
+    fun persist() { orderState?.let { onMenuOrderChanged(it) }; orderState = null; dragging = null; dropTarget = null; onDone() }
     fun resetAll() { onMenuOrderReset(); orderState = null; dragging = null; dropTarget = null }
 
     fun Modifier.drag(key: String, tap: () -> Unit): Modifier =
@@ -808,7 +810,7 @@ private fun OverflowMenuSheet(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
             TextButton(onClick = { resetAll() }) { Text(AppStrings.t("menu_reset")) }
-            TextButton(onClick = { persist() }) { Text(AppStrings.t("done")) }
+            TextButton(onClick = { persist() }) { Text(AppStrings.t("menu_reorder_done")) }
         }
         Spacer(Modifier.height(4.dp))
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
