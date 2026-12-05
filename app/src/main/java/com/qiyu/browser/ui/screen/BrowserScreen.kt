@@ -9,12 +9,21 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.onGloballyPositioned
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.isDown
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import android.os.SystemClock
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Close
@@ -29,6 +38,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -709,7 +719,6 @@ private fun OverflowMenuSheet(
     onAiChat: () -> Unit,
     onContainer: () -> Unit
 ) {
-    val accentKeys = setOf("ai_chat", "bookmarks", "downloads", "share")
     val defs = listOf(
         MenuDef("ai_chat", Icons.Filled.AutoAwesome, "ai_chat", onAiChat),
         MenuDef("bookmarks", Icons.Filled.Star, "bookmarks", onBookmarks),
@@ -727,33 +736,56 @@ private fun OverflowMenuSheet(
         MenuDef("incognito", Icons.Filled.Face, "incognito", onIncognito),
     )
 
-    var reorderMode by remember { mutableStateOf(false) }
     var orderState by remember { mutableStateOf<List<String>?>(null) }
-    var selIndex by remember { mutableIntStateOf(-1) }
+    var dragging by remember { mutableStateOf<String?>(null) }
+    var dropTarget by remember { mutableStateOf<String?>(null) }
+    val cellPos = remember { mutableStateMapOf<String, IntOffset>() }
+    val cellRect = remember { mutableStateMapOf<String, Rect>() }
 
     val activeOrder = orderState ?: menuOrder
     val ordered = activeOrder.mapNotNull { k -> defs.firstOrNull { it.key == k } }
         .let { it + defs.filter { d -> d.key !in activeOrder } }
-    val pinned = ordered.take(4)
-    val restPages = ordered.drop(4).chunked(8)
     val indexByDef = ordered.withIndex().associate { (i, d) -> d to i }
 
-    fun enterReorder() {
-        if (!reorderMode) { orderState = menuOrder; reorderMode = true; selIndex = -1 }
-    }
-    fun finishReorder() {
-        orderState?.let { onMenuOrderChanged(it) }
-        reorderMode = false; orderState = null; selIndex = -1
-    }
-    fun resetReorder() {
-        onMenuOrderReset(); reorderMode = false; orderState = null; selIndex = -1
-    }
-    fun onCellTap(index: Int) {
-        if (selIndex < 0) { selIndex = index; return }
+    fun doMove(from: String, to: String) {
+        if (from == to) return
         val list = (orderState ?: menuOrder).toMutableList()
-        val tmp = list[selIndex]; list[selIndex] = list[index]; list[index] = tmp
-        orderState = list; selIndex = index
+        val all = list + defs.map { it.key }.filter { it !in list }
+        val fi = all.indexOf(from); val ti = all.indexOf(to)
+        if (fi < 0 || ti < 0) return
+        all.removeAt(fi); all.add(ti, from)
+        orderState = all
     }
+    fun persist() { orderState?.let { onMenuOrderChanged(it) }; orderState = null; dragging = null; dropTarget = null }
+    fun resetAll() { onMenuOrderReset(); orderState = null; dragging = null; dropTarget = null }
+
+    fun Modifier.drag(key: String, tap: () -> Unit): Modifier =
+        this.onGloballyPositioned { lc -> cellPos[key] = lc.positionInRoot(); cellRect[key] = lc.boundsInRoot() }
+            .pointerInput(key) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val t0 = SystemClock.uptimeMillis()
+                    var isDrag = false; var cancelled = false
+                    while (true) {
+                        val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: continue
+                        if (c.changedToUp()) break
+                        if (!isDrag && !cancelled) {
+                            if ((c.position - down.position).distance > 24f) cancelled = true
+                            else if (SystemClock.uptimeMillis() - t0 > 400) {
+                                isDrag = true; c.press(); dragging = key; orderState = orderState ?: menuOrder
+                            }
+                        }
+                        if (isDrag) {
+                            c.consume()
+                            val p0 = cellPos[key] ?: IntOffset(0, 0)
+                            val fr = Offset(p0.x + c.position.x, p0.y + c.position.y)
+                            dropTarget = cellRect.entries.firstOrNull { it.value.contains(fr) }?.key
+                        }
+                    }
+                    if (isDrag) { dropTarget?.let { doMove(key, it) }; dragging = null; dropTarget = null }
+                    else if (!cancelled) tap()
+                }
+            }
 
     Column(
         Modifier
@@ -770,79 +802,37 @@ private fun OverflowMenuSheet(
                 .align(Alignment.CenterHorizontally)
         )
         Spacer(Modifier.height(12.dp))
-        if (reorderMode) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(AppStrings.t("menu_reorder_hint"), modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-                TextButton(onClick = { resetReorder() }) { Text(AppStrings.t("menu_reset")) }
-                TextButton(onClick = { finishReorder() }) { Text(AppStrings.t("done")) }
-            }
-            Spacer(Modifier.height(4.dp))
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(AppStrings.t("menu_reorder_hint"), modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            TextButton(onClick = { resetAll() }) { Text(AppStrings.t("menu_reset")) }
+            TextButton(onClick = { persist() }) { Text(AppStrings.t("done")) }
         }
-        if (pinned.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-                pinned.forEach { def ->
-                    val g = indexByDef[def] ?: 0
-                    GridMenuItem(
-                        icon = def.icon,
-                        label = AppStrings.t(def.labelKey),
-                        accent = accentKeys.contains(def.key) || (def.key == "desktop_mode" && desktopActive),
-                        selected = selIndex == g,
-                        badge = if (reorderMode) g + 1 else null,
-                        modifier = Modifier.weight(1f),
-                        onClick = { if (reorderMode) onCellTap(g) else def.onClick() },
-                        onLongClick = { enterReorder() }
-                    )
-                }
-                repeat((4 - pinned.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
-            }
-        }
-        if (restPages.isNotEmpty()) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp)
-                    .height(1.dp)
-                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f))
-            )
-            BoxWithConstraints {
-                val pageW = maxWidth
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                ) {
-                    restPages.forEach { page ->
-                        Column(
-                            Modifier
-                                .width(pageW)
-                                .padding(horizontal = 12.dp, vertical = 4.dp)
-                        ) {
-                            page.chunked(4).forEach { subRow ->
-                                Row(Modifier.fillMaxWidth()) {
-                                    subRow.forEach { def ->
-                                        val g = indexByDef[def] ?: 0
-                                        GridMenuItem(
-                                            icon = def.icon,
-                                            label = AppStrings.t(def.labelKey),
-                                            accent = accentKeys.contains(def.key) || (def.key == "desktop_mode" && desktopActive),
-                                            selected = selIndex == g,
-                                            badge = if (reorderMode) g + 1 else null,
-                                            modifier = Modifier.weight(1f),
-                                            onClick = { if (reorderMode) onCellTap(g) else def.onClick() },
-                                            onLongClick = { enterReorder() }
-                                        )
-                                    }
-                                    repeat((4 - subRow.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
-                                }
-                                Spacer(Modifier.height(4.dp))
-                            }
-                        }
+        Spacer(Modifier.height(4.dp))
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            ordered.chunked(4).forEachIndexed { rowIdx, subRow ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                    subRow.forEach { def ->
+                        val g = indexByDef[def] ?: 0
+                        GridMenuItem(
+                            icon = def.icon,
+                            label = AppStrings.t(def.labelKey),
+                            accent = g < 4 || (def.key == "desktop_mode" && desktopActive),
+                            dragged = dragging == def.key,
+                            dropTarget = dropTarget == def.key,
+                            badge = if (dragging != null || dropTarget != null) g + 1 else null,
+                            modifier = Modifier.weight(1f).then(drag(def.key) { def.onClick() })
+                        )
                     }
+                    repeat((4 - subRow.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
+                }
+                if (rowIdx == 0) {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)
+                        .height(1.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f)))
                 }
             }
         }
@@ -855,18 +845,20 @@ private fun GridMenuItem(
     label: String,
     accent: Boolean = false,
     modifier: Modifier = Modifier,
-    selected: Boolean = false,
-    badge: Int? = null,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit
+    dragged: Boolean = false,
+    dropTarget: Boolean = false,
+    badge: Int? = null
 ) {
     Column(
         modifier = modifier
             .background(
-                if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                when {
+                    dragged -> MaterialTheme.colorScheme.primaryContainer
+                    dropTarget -> MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                    else -> Color.Transparent
+                },
                 RoundedCornerShape(12.dp)
             )
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(vertical = 10.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -874,7 +866,7 @@ private fun GridMenuItem(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (accent || selected) MaterialTheme.colorScheme.primary
+                tint = if (accent || dragged) MaterialTheme.colorScheme.primary
                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
                 modifier = Modifier.size(24.dp)
             )

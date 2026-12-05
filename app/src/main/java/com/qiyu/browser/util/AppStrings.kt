@@ -178,7 +178,7 @@ object AppStrings {
             "container_clear" to "Clear",
 "container_run" to "Run",
 "container_note" to "pRoot is an incomplete Linux environment; some software may not install.",
-"menu_reorder_hint" to "Tap items to reorder, Done to save",
+"menu_reorder_hint" to "Long-press & drag to reorder, tap Done to save",
 "menu_reset" to "Reset",
     )
 
@@ -359,7 +359,7 @@ object AppStrings {
             "container_clear" to "清除",
 "container_run" to "运行",
 "container_note" to "pRoot 为不完整 Linux 环境，个别软件可能无法安装。",
-"menu_reorder_hint" to "点按项移动位置，完成保存",
+"menu_reorder_hint" to "长按拖动调整顺序，完成后点「已完成」保存",
 "menu_reset" to "恢复默认",
     )
 
