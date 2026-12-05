@@ -9,7 +9,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.layout.onGloballyPositioned
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -20,7 +19,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.changedToUp
-import androidx.compose.ui.input.pointer.isDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import android.os.SystemClock
@@ -750,7 +748,7 @@ private fun OverflowMenuSheet(
     fun doMove(from: String, to: String) {
         if (from == to) return
         val list = (orderState ?: menuOrder).toMutableList()
-        val all = list + defs.map { it.key }.filter { it !in list }
+        val all = (list + defs.map { it.key }.filter { it !in list }).toMutableList()
         val fi = all.indexOf(from); val ti = all.indexOf(to)
         if (fi < 0 || ti < 0) return
         all.removeAt(fi); all.add(ti, from)
