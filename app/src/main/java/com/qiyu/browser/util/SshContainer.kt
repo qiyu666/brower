@@ -77,11 +77,11 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
                     s.connect(15000)
                     session = s
                     val c = s.openChannel("shell")
-                    c.connect(15000)
-                    channel = c
                     val qin = QueueInput()
                     ptyIn = qin
                     c.setInputStream(qin)
+                    c.connect(15000)
+                    channel = c
                     val inStream = c.getInputStream()
                     readerThread = Thread {
                         val buf = ByteArray(4096)
