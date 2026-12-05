@@ -70,17 +70,18 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
                 }
             }.apply { isDaemon = true; start() }
             var last = ""
-            for (i in 1..120) {
+            for (i in 1..20) {
                 try {
                     val jsch = JSch()
                     jsch.addIdentity(privPath)
                     val s = jsch.getSession("root", "127.0.0.1", PORT)
                     s.setConfig("StrictHostKeyChecking", "no")
                     s.setConfig("PreferredAuthentications", "publickey")
-                    s.connect(8000)
+                    s.connect(15000)
                     session = s
                     val c = s.openChannel("pty-shell")
-                    c.connect(5000)
+                    c.setEnvVar("TERM", "xterm")
+                    c.connect(15000)
                     channel = c
                     val qin = QueueInput()
                     ptyIn = qin
@@ -101,7 +102,7 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
                 } catch (e: Exception) {
                     last = e.message ?: e.javaClass.simpleName
                     try { session?.disconnect() } catch (_: Exception) {}
-                    Thread.sleep(1000)
+                    Thread.sleep(2000)
                 }
             }
             onResult?.invoke("!SSH 连接失败: $last")
