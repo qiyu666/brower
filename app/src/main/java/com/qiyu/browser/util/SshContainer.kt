@@ -112,6 +112,7 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
 
     /** 断开：关会话 + 杀 sshd。 */
     fun close() {
+        try { ptyIn?.closeInput() } catch (_: Exception) {}
         try { readerThread?.interrupt() } catch (_: Exception) {}
         try { channel?.disconnect() } catch (_: Exception) {}
         try { session?.disconnect() } catch (_: Exception) {}
@@ -126,17 +127,31 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
     /** 普通 InputStream（可主动 push）：JSch 通道 stdin 用；用户输入 push 进来，read 阻塞等待。 */
     class QueueInput : InputStream() {
         private val q = LinkedBlockingQueue<ByteArray>()
-        fun push(s: String) { q.add(s.toByteArray(Charsets.UTF_8)) }
+        @Volatile private var closed = false
+        fun push(s: String) { q.offer(s.toByteArray(Charsets.UTF_8)) }
+        fun closeInput() { closed = true }
         override fun available(): Int = if (q.isEmpty()) 0 else 1
         override fun read(): Int {
-            val b = q.poll(200, TimeUnit.MILLISECONDS) ?: return 0
-            return b[0].toInt() and 0xFF
+            while (true) {
+                val data = q.poll(100, TimeUnit.MILLISECONDS)
+                if (data != null) {
+                    if (data.size > 1) q.offer(data.copyOfRange(1, data.size))
+                    return data[0].toInt() and 0xFF
+                }
+                if (closed) return -1
+            }
         }
         override fun read(b: ByteArray, off: Int, len: Int): Int {
-            val data = q.poll(200, TimeUnit.MILLISECONDS) ?: return 0
-            val n = minOf(data.size, len)
-            System.arraycopy(data, 0, b, off, n)
-            return n
+            while (true) {
+                val data = q.poll(100, TimeUnit.MILLISECONDS)
+                if (data != null) {
+                    val n = minOf(data.size, len)
+                    System.arraycopy(data, 0, b, off, n)
+                    if (data.size > n) q.offer(data.copyOfRange(n, data.size))
+                    return n
+                }
+                if (closed) return -1
+            }
         }
     }
 }
