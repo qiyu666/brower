@@ -2,6 +2,7 @@ package com.qiyu.browser.util
 
 import android.content.Context
 import com.jcraft.jsch.Channel
+import com.jcraft.jsch.ChannelShell
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.JSchException
 import com.jcraft.jsch.KeyPair
@@ -76,7 +77,10 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
                     s.setConfig("PreferredAuthentications", "publickey")
                     s.connect(15000)
                     session = s
-                    val c = s.openChannel("shell")
+                    val c = s.openChannel("shell") as ChannelShell
+                    c.setPty(true)
+                    c.setPtyType("xterm-256color")
+                    c.setPtySize(80, 24, 640, 1920)
                     val qin = QueueInput()
                     ptyIn = qin
                     c.setInputStream(qin)
@@ -88,7 +92,7 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
                         while (true) {
                             val n = try { inStream.read(buf) } catch (e: Exception) { -1 }
                             if (n < 0) break
-                            if (n > 0) onOutput?.invoke(String(buf, 0, n, Charsets.UTF_8))
+                            if (n > 0) onOutput?.invoke(stripAnsi(String(buf, 0, n, Charsets.UTF_8)))
                         }
                         onOutput?.invoke("\n[会话结束]\n")
                         onResult?.invoke("closed")
@@ -106,6 +110,10 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
     }
 
     /** 把用户输入写进 pty 会话。 */
+    /** 去掉终端 ANSI 转义/颜色码，避免 UI 显示成乱码。 */
+    private val ANSI = Regex("\u001b(?:\\[[0-9;?]*[A-Za-z]|\\][^\u0007]*\u0007|[()][A-Za-z0-9]|[=>])")
+    private fun stripAnsi(s: String) = ANSI.replace(s, "")
+
     fun send(text: String) {
         ptyIn?.push(text)
     }
