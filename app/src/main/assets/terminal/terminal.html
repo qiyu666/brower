@@ -15,6 +15,24 @@
 <body>
 <pre id="dbg"></pre>
 <div id="term"></div>
+<script>
+  /* 老版 WebView（Chromium<86）没有 Element.replaceChildren，xterm.js/FitAddon 依赖它 → 简易 polyfill */
+  (function(){
+    if (typeof Element !== 'undefined' && !Element.prototype.replaceChildren) {
+      Element.prototype.replaceChildren = function(){
+        while (this.firstChild) this.removeChild(this.firstChild);
+        for (var i = 0; i < arguments.length; i++) {
+          var n = arguments[i];
+          if (typeof n === 'string') n = document.createTextNode(n);
+          this.appendChild(n);
+        }
+      };
+    }
+    if (typeof Document !== 'undefined' && Document.prototype && !Document.prototype.replaceChildren) {
+      Document.prototype.replaceChildren = Element.prototype.replaceChildren;
+    }
+  })();
+</script>
 <script src="xterm.js"></script>
 <script src="addon-fit.js"></script>
 <script>
