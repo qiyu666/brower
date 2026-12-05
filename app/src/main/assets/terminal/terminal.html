@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<link rel="stylesheet" href="xterm.css">
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#0b0b0b;overflow:hidden;}
+  #term{position:absolute;top:0;left:0;right:0;bottom:0;padding:4px;box-sizing:border-box;}
+  .xterm{height:100%;}
+</style>
+</head>
+<body>
+<div id="term"></div>
+<script src="xterm.js"></script>
+<script src="addon-fit.js"></script>
+<script>
+  var term = new Terminal({
+    cursorBlink: true,
+    fontSize: 13,
+    fontFamily: "Menlo, Consolas, monospace",
+    scrollback: 3000,
+    theme: {
+      background: "#0b0b0b", foreground: "#d0d0d0", cursor: "#4FC3F7",
+      black:"#000000", red:"#e06c75", green:"#98c379", yellow:"#e5c07b",
+      blue:"#61afef", magenta:"#c678dd", cyan:"#56b6c2", white:"#dcdfe4",
+      brightBlack:"#5c6370", brightRed:"#e06c75", brightGreen:"#98c379",
+      brightYellow:"#e5c07b", brightBlue:"#61afef", brightMagenta:"#c678dd",
+      brightCyan:"#56b6c2", brightWhite:"#ffffff"
+    }
+  });
+  var fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(document.getElementById('term'));
+  function doFit(){ try{ fit.fit(); }catch(e){} }
+  doFit();
+
+  term.onData(function(d){ if(window.AppBridge && window.AppBridge.onData) window.AppBridge.onData(d); });
+  term.onResize(function(sz){ if(window.AppBridge && window.AppBridge.onResize) window.AppBridge.onResize(sz.cols, sz.rows); });
+
+  // 供 Kotlin 调用（传 base64 的原始字节，xterm 自己按 UTF-8 解码，避免多字节字符被切碎）
+  function b64ToU8(b64){ var bin=atob(b64); var u8=new Uint8Array(bin.length); for(var i=0;i<bin.length;i++) u8[i]=bin.charCodeAt(i); return u8; }
+  window.termWrite = function(b64){ try{ term.write(b64ToU8(b64)); }catch(e){} };
+  window.termReset = function(){ term.reset(); };
+  window.termFit = function(){ doFit(); };
+  window.termFocus = function(){ term.focus(); };
+
+  window.addEventListener('resize', function(){ doFit(); });
+  // 点击任意处聚焦，弹出软键盘
+  document.body.addEventListener('touchend', function(){ term.focus(); });
+  term.focus();
+
+  term.write('[终端就绪]\r\n');
+  setTimeout(function(){ if(window.AppBridge && window.AppBridge.onResize) window.AppBridge.onResize(term.cols, term.rows); }, 80);
+</script>
+</body>
+</html>

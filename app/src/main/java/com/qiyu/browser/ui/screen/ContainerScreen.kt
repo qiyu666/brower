@@ -2,6 +2,8 @@ package com.qiyu.browser.ui.screen
 
 import android.os.Handler
 import android.os.Looper
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.verticalScroll
@@ -45,7 +47,6 @@ fun ContainerScreen(onBack: () -> Unit) {
     var active by remember { mutableStateOf<ContainerEngine.DistroInfo?>(null) }
     var pty by remember { mutableStateOf<PtyTerminal?>(null) }
     var ssh by remember { mutableStateOf<SshContainer?>(null) }
-    var sshOut by remember { mutableStateOf("") }
     var sshBusy by remember { mutableStateOf(false) }
     var cmd by remember { mutableStateOf("") }
     var seq by remember { mutableIntStateOf(0) }
@@ -77,7 +78,7 @@ fun ContainerScreen(onBack: () -> Unit) {
         when {
             ssh != null -> {
                 val s = ssh!!
-                SshTerminalPanel(s, sshOut, onSend = { s.send(it) }, onClose = { s.close(); ssh = null })
+                SshTerminalPanel(s, onClose = { s.close(); ssh = null })
             }
             active != null && pty != null -> {
             val p = pty!!
@@ -174,11 +175,8 @@ fun ContainerScreen(onBack: () -> Unit) {
                             active = d
                             ssh?.close()
                             ssh = null
-                            sshOut = "[连接中：启 sshd + 连 127.0.0.1:2222...]"
                             sshBusy = true
                             val s = SshContainer(context, engine)
-                            s.onOutput = { txt -> main.post { sshOut = (sshOut + txt).takeLast(200_000) } }
-                            s.onResult = { msg -> main.post { sshBusy = false; sshOut = (sshOut + msg + "\n").takeLast(200_000) } }
                             ssh = s
                             s.connect(d.id)
                         },
@@ -262,56 +260,74 @@ private fun TermKey(label: String, onClick: () -> Unit) {
     }
 }
 
-/** SSH 终端面板（root+pty 会话）：输出 + 输入行 + 额外按键 + 断开。 */
+/** SSH 终端面板：xterm.js 真终端（WebView，维护屏幕缓冲/光标/颜色）+ 特殊按键 + 断开。 */
 @Composable
-private fun SshTerminalPanel(
-    ssh: SshContainer,
-    output: String,
-    onSend: (String) -> Unit,
-    onClose: () -> Unit
-) {
-    val sc = remember { ScrollState(0) }
-    var inText by remember { mutableStateOf("") }
-    LaunchedEffect(output) { sc.scrollTo(sc.maxValue) }
-    Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF000000))) {
-            Column(Modifier.fillMaxSize().verticalScroll(sc).padding(6.dp)) {
-                Text(output, color = Color(0xFFE0E0E0), fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+private fun SshTerminalPanel(ssh: SshContainer, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val main = remember { Handler(Looper.getMainLooper()) }
+    val webRef = remember { mutableStateOf<WebView?>(null) }
+    var ready by remember { mutableStateOf(false) }
+
+    fun writeB64(b64: String) {
+        webRef.value?.evaluateJavascript("window.termWrite('" + b64 + "')", null)
+    }
+
+    LaunchedEffect(ssh) {
+        ssh.onOutput = { b64 -> main.post { if (ready) writeB64(b64) } }
+        ssh.onResult = { msg ->
+            main.post {
+                if (ready) writeB64(android.util.Base64.encodeToString((msg + "\r\n").toByteArray(), android.util.Base64.NO_WRAP))
             }
         }
-        Row(
-            Modifier.fillMaxWidth().background(Color(0xFF101014)).padding(horizontal = 6.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            TermKey("⌫") { onSend("\u007f") }
-            TermKey("^C") { onSend("\u0003") }
-            TermKey("↑") { onSend("\u001b[A") }
-            TermKey("↓") { onSend("\u001b[B") }
-            TermKey("断开") { onClose() }
-        }
-        Row(
-            Modifier.fillMaxWidth().background(Color(0xFF101014)).padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TextField(
-                inText,
-                { inText = it },
-                modifier = Modifier.weight(1f).background(Color.Transparent),
-                singleLine = true,
-                placeholder = { Text("root@容器，回车执行（apt 能装）", color = Color(0xFF555555), fontFamily = FontFamily.Monospace) },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { onSend(inText + "\n"); inText = "" }),
-                colors = TextFieldDefaults.colors(
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
-                    cursorColor = Color(0xFF4FC3F7),
-                    focusedContainerColor = Color.Transparent,
-                    unfocusedContainerColor = Color.Transparent,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent
-                ),
-                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace, color = Color.White)
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF0B0B0B))) {
+            AndroidView(
+                factory = { c ->
+                    WebView(c).apply {
+                        setBackgroundColor(android.graphics.Color.BLACK)
+                        settings.javaScriptEnabled = true
+                        settings.allowFileAccess = true
+                        settings.domStorageEnabled = true
+                        settings.defaultTextEncodingName = "utf-8"
+                        settings.setSupportZoom(false)
+                        isFocusableInTouchMode = true
+                        addJavascriptInterface(Bridge(ssh), "AppBridge")
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                ready = true
+                                webRef.value?.evaluateJavascript("window.termFit(); window.termFocus();", null)
+                            }
+                        }
+                        loadUrl("file:///android_asset/terminal/terminal.html")
+                        webRef.value = this
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
             )
         }
+        Row(
+            Modifier.fillMaxWidth().background(Color(0xFF101014)).padding(horizontal = 3.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            TermKey("ESC") { ssh.send("\u001b") }
+            TermKey("^C") { ssh.send("\u0003") }
+            TermKey("Tab") { ssh.send("\t") }
+            TermKey("←") { ssh.send("\u001b[D") }
+            TermKey("↑") { ssh.send("\u001b[A") }
+            TermKey("↓") { ssh.send("\u001b[B") }
+            TermKey("→") { ssh.send("\u001b[C") }
+            TermKey("断开") { onClose() }
+        }
     }
+}
+
+/** WebView 与 Kotlin 的桥：键盘输入回传 + 终端尺寸变化。 */
+private class Bridge(private val ssh: SshContainer) {
+    @android.webkit.JavascriptInterface
+    fun onData(d: String) { ssh.send(d) }
+
+    @android.webkit.JavascriptInterface
+    fun onResize(cols: Int, rows: Int) { ssh.resize(cols, rows) }
 }

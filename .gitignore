@@ -11,3 +11,4 @@
 *.apk
 *.aab
 local.properties
+push_to_github.py

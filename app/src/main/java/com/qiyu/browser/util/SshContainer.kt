@@ -92,7 +92,7 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
                         while (true) {
                             val n = try { inStream.read(buf) } catch (e: Exception) { -1 }
                             if (n < 0) break
-                            if (n > 0) onOutput?.invoke(stripAnsi(String(buf, 0, n, Charsets.UTF_8)))
+                            if (n > 0) onOutput?.invoke(android.util.Base64.encodeToString(buf, 0, n, android.util.Base64.NO_WRAP))
                         }
                         onOutput?.invoke("\n[会话结束]\n")
                         onResult?.invoke("closed")
@@ -110,12 +110,16 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
     }
 
     /** 把用户输入写进 pty 会话。 */
-    /** 去掉终端 ANSI 转义/颜色码，避免 UI 显示成乱码。 */
-    private val ANSI = Regex("\u001b(?:\\[[0-9;?]*[A-Za-z]|\\][^\u0007]*\u0007|[()][A-Za-z0-9]|[=>])")
-    private fun stripAnsi(s: String) = ANSI.replace(s, "")
-
     fun send(text: String) {
         ptyIn?.push(text)
+    }
+
+    /** 终端行列改变时更新 pty 尺寸。 */
+    fun resize(cols: Int, rows: Int) {
+        if (cols <= 0 || rows <= 0) return
+        try {
+            (channel as? com.jcraft.jsch.ChannelShell)?.setPtySize(cols, rows, cols * 8, rows * 16)
+        } catch (_: Exception) {}
     }
 
     /** 断开：关会话 + 杀 sshd。 */
