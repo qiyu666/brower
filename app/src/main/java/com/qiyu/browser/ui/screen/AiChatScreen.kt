@@ -51,6 +51,7 @@ import com.qiyu.browser.model.Conversation
 import com.qiyu.browser.model.ModelProvider
 import com.qiyu.browser.ui.component.MarkdownText
 import com.qiyu.browser.util.AppStrings
+import com.qiyu.browser.util.PendingSummarize
 import com.qiyu.browser.util.PageContext
 import com.qiyu.browser.viewmodel.AiChatViewModel
 import kotlinx.coroutines.launch
@@ -81,6 +82,16 @@ fun AiChatScreen(
     var modelList by remember { mutableStateOf<List<String>?>(null) }
     var showAddProvider by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
+    // 从浏览器「一键总结」进来：自动抓当前页 + 发默认总结
+    LaunchedEffect(Unit) {
+        if (PendingSummarize.fire) {
+            PendingSummarize.fire = false
+            getPageContext { ctx ->
+                ctx?.let { page -> scope.launch { vm.send(page.buildPrompt(AppStrings.t("ai_page_default_q"))) } }
+            }
+        }
+    }
     val listState = rememberLazyListState()
     val context = LocalContext.current
     var pendingImage by remember { mutableStateOf<String?>(null) }
@@ -208,17 +219,6 @@ fun AiChatScreen(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
-                IconButton(onClick = {
-                    getPageContext { ctx ->
-                        ctx?.let { page ->
-                            scope.launch { vm.send(page.buildPrompt(AppStrings.t("ai_page_default_q"))) }
-                        }
-                    }
-                }, enabled = configured) {
-                    Icon(Icons.Filled.AutoAwesome, AppStrings.t("ai_ask_page"),
-                        Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.primary)
-                }
                 IconButton(onClick = { imagePicker.launch("image/*") }) {
                     Icon(Icons.Default.Add, AppStrings.t("ai_attach_image"),
                         Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))

@@ -7,6 +7,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import com.qiyu.browser.ui.screen.*
 import com.qiyu.browser.util.WebViewManager
+import com.qiyu.browser.util.PendingSummarize
 import com.qiyu.browser.viewmodel.*
 
 object Destinations {
@@ -59,6 +60,10 @@ fun BrowserNavHost(
                 onClearData = onClearData,
                 onDev = { navController.navigate(Destinations.DEV) },
                 onNavigateToAiChat = { navController.navigate(Destinations.AI_CHAT) },
+                onSummarize = {
+                    PendingSummarize.fire = true
+                    navController.navigate(Destinations.AI_CHAT)
+                },
                 onNavigateToContainer = { navController.navigate(Destinations.CONTAINER) }
             )
         }

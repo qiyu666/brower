@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
@@ -53,6 +54,7 @@ fun AddressBar(
     onForward: () -> Unit,
     onRefresh: () -> Unit,
     onBookmarkToggle: () -> Unit,
+    onSummarize: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var inputText by remember { mutableStateOf(if (url == "about:blank" || url.isEmpty()) "" else url) }
@@ -70,17 +72,11 @@ fun AddressBar(
             .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(20.dp)),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Back button
-        IconButton(
-            onClick = onBack,
-            enabled = canGoBack,
-            modifier = Modifier.size(36.dp)
-        ) {
-            Icon(Icons.Default.ArrowBack, "Back",
+        // 一键总结本页（AI）
+        IconButton(onClick = onSummarize, modifier = Modifier.size(36.dp)) {
+            Icon(Icons.Filled.AutoAwesome, AppStrings.t("ai_ask_page"),
                 modifier = Modifier.size(20.dp),
-                tint = if (canGoBack) MaterialTheme.colorScheme.onSurface
-                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
-            )
+                tint = MaterialTheme.colorScheme.primary)
         }
 
         // URL input

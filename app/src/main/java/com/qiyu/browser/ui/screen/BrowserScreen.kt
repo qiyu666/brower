@@ -189,6 +189,7 @@ fun BrowserScreen(
                         bookmarksVM.addBookmark(tab.title.ifEmpty { WebUtils.extractDomain(url) }, url)
                     }
                 },
+                onSummarize = onSummarize,
                 modifier = Modifier
             )
 
