@@ -51,6 +51,8 @@ import com.qiyu.browser.model.Conversation
 import com.qiyu.browser.model.ModelProvider
 import com.qiyu.browser.ui.component.MarkdownText
 import com.qiyu.browser.util.AppStrings
+import com.qiyu.browser.util.PageContext
+import androidx.compose.material.icons.filled.Link
 import com.qiyu.browser.viewmodel.AiChatViewModel
 import kotlinx.coroutines.launch
 
@@ -59,6 +61,7 @@ import kotlinx.coroutines.launch
 fun AiChatScreen(
     onBack: () -> Unit,
     onNavigateToSettings: () -> Unit,
+    getPageContext: ((PageContext?) -> Unit) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val vm: AiChatViewModel = viewModel()
@@ -76,6 +79,7 @@ fun AiChatScreen(
     var input by remember { mutableStateOf("") }
     var showList by remember { mutableStateOf(false) }
     var showPicker by remember { mutableStateOf(false) }
+    var attachedPage by remember { mutableStateOf<PageContext?>(null) }
     var modelList by remember { mutableStateOf<List<String>?>(null) }
     var showAddProvider by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -163,8 +167,14 @@ fun AiChatScreen(
                             items(count) { i ->
                                 val m = messages.getOrNull(i)
                                 if (m != null) {
-                                    if (m.role == "user") UserBubble(m.content, m.image) { viewImage = it }
-                                    else AssistantBubble(m.content, m.reasoning)
+                                    if (m.role == "user") {
+                                        if (m.content.startsWith(PAGE_CTX_MARK)) PageUserBubble(m.content)
+                                        else UserBubble(m.content, m.image) { viewImage = it }
+                                    } else {
+                                        val prevCtx = messages.subList(0, i).asReversed()
+                                            .firstOrNull { it.role == "user" && it.content.startsWith(PAGE_CTX_MARK) }
+                                        AssistantBubble(m.content, m.reasoning, pageCites(m.content, prevCtx?.content))
+                                    }
                                 } else {
                                     StreamingBubble(streamingText, streamingReasoning)
                                 }
@@ -193,6 +203,23 @@ fun AiChatScreen(
                     }
                 }
             }
+            if (attachedPage != null) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.Link, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(6.dp))
+                    Text(AppStrings.t("ai_page_attached") + "「" + (attachedPage?.title ?: "") + "」",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { attachedPage = null }) {
+                        Text("✕", style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                    }
+                }
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -200,6 +227,12 @@ fun AiChatScreen(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
+                IconButton(onClick = { getPageContext { attachedPage = it } }, enabled = configured) {
+                    Icon(Icons.Filled.Link, AppStrings.t("ai_ask_page"),
+                        Modifier.size(20.dp),
+                        tint = if (attachedPage != null) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                }
                 IconButton(onClick = { imagePicker.launch("image/*") }) {
                     Icon(Icons.Default.Add, AppStrings.t("ai_attach_image"),
                         Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
@@ -219,14 +252,19 @@ fun AiChatScreen(
                 } else {
                     IconButton(
                         onClick = {
-                            val msg = input
+                            val q = input
                             val img = pendingImage
-                            if (msg.isNotBlank() || img != null) {
+                            val page = attachedPage
+                            if (page != null) {
+                                val text = page.buildPrompt(q.ifBlank { AppStrings.t("ai_page_default_q") })
+                                input = ""; pendingImage = null; attachedPage = null
+                                scope.launch { vm.send(text, img) }
+                            } else if (q.isNotBlank() || img != null) {
                                 input = ""; pendingImage = null
-                                scope.launch { vm.send(msg, img) }
+                                scope.launch { vm.send(q, img) }
                             }
                         },
-                        enabled = configured && (input.isNotBlank() || pendingImage != null)
+                        enabled = configured && (input.isNotBlank() || pendingImage != null || attachedPage != null)
                     ) { Icon(Icons.Default.Send, AppStrings.t("ai_send")) }
                 }
             }
@@ -478,7 +516,7 @@ private fun ThinkingBlock(reasoning: String, defaultExpanded: Boolean = false) {
 }
 
 @Composable
-private fun AssistantBubble(content: String, reasoning: String? = null) {
+private fun AssistantBubble(content: String, reasoning: String? = null, cites: List<Pair<Int, String>> = emptyList()) {
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalAlignment = Alignment.Start) {
         if (!reasoning.isNullOrBlank()) {
             ThinkingBlock(reasoning)
@@ -491,6 +529,20 @@ private fun AssistantBubble(content: String, reasoning: String? = null) {
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             if (content.isNotBlank()) MarkdownText(content)
+        }
+        if (cites.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Column(Modifier.fillMaxWidth()
+                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 8.dp)) {
+                Text(AppStrings.t("ai_page_cites"), style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary)
+                cites.forEach { (n, txt) ->
+                    Text("[$n] " + txt, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+                        modifier = Modifier.padding(top = 2.dp))
+                }
+            }
         }
     }
 }
@@ -697,3 +749,46 @@ suspend fun imageToDataUrl(context: Context, uri: Uri): String? =
             null
         }
     }
+
+private const val PAGE_CTX_MARK = "【网页上下文】"
+
+private fun pageCites(answer: String, ctx: String?): List<Pair<Int, String>> {
+    if (ctx.isNullOrBlank() || !ctx.startsWith(PAGE_CTX_MARK)) return emptyList()
+    val map = HashMap<Int, String>()
+    Regex("\\[(\\d+)\\]\s+(.+)").findAll(ctx).forEach {
+        val n = it.groupValues[1].toIntOrNull(); if (n != null) map[n] = it.groupValues[2].trim()
+    }
+    val refs = Regex("\\[(\\d+)\\]").findAll(answer).mapNotNull { it.groupValues[1].toIntOrNull() }.distinct().sorted()
+    return refs.mapNotNull { n -> map[n]?.let { n to it } }
+}
+
+@Composable
+private fun PageUserBubble(content: String) {
+    val lines = content.lineSequence().toList()
+    val title = lines.firstOrNull { it.startsWith("标题: ") }?.removePrefix("标题: ") ?: ""
+    val q = lines.firstOrNull { it.startsWith("用户问题: ") }?.removePrefix("用户问题: ") ?: ""
+    val cnt = Regex("\\[\\d+\\]").findAll(content).count()
+    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalAlignment = Alignment.End) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 420.dp)
+                .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Link, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f))
+                Spacer(Modifier.width(6.dp))
+                Text(title.ifBlank { AppStrings.t("ai_page_attached") },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(q.ifBlank { AppStrings.t("ai_page_default_q") },
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimary)
+            Spacer(Modifier.height(2.dp))
+            Text(AppStrings.t("ai_page_ctx_count").replace("{n}", cnt.toString()),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f))
+        }
+    }
+}

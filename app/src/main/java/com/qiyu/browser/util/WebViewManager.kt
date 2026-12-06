@@ -35,6 +35,11 @@ class WebViewManager(
         private const val DESKTOP_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
+        /** 提取网页上下文：返回 {u:URL, t:标题, s:选中, p:正文段落[]}。JS 返回对象 → evaluateJavascript 给 JSON 文本。 */
+        private const val EXTRACT_PAGE_JS = """
+        (function(){try{var s=(window.getSelection?window.getSelection().toString():'')||'';var r=document.querySelector('article')||document.querySelector('main')||document.body;var t=(r.innerText||'').replace(/[ \t]+/g,' ');var ps=t.split(/\n\n+/).map(function(x){return x.trim()}).filter(function(x){return x.length>0});var out=[];var tot=0;for(var i=0;i<ps.length&&tot<12000;i++){var p=ps[i];if(p.length>700)p=p.substring(0,700);out.push(p);tot+=p.length;}return {u:location.href,t:document.title,s:s.substring(0,3000),p:out};}catch(e){return {u:location.href,t:document.title||'',s:'',p:[]};}})()
+        """.trimIndent()
+
         /** 登录表单捕获：表单提交时把用户名/密码传给 Java 桥（幂等，每页只装一次） */
         private const val PASSWORD_CAPTURE_JS = """
         (function(){
@@ -514,6 +519,21 @@ class WebViewManager(
         credentialStore.touch(row.id)
     }
 
+    private fun parsePageContext(result: String?): PageContext? {
+        var s = result?.trim() ?: return null
+        if (s.isEmpty()) return null
+        if (s.startsWith("\"")) {  // 结果被包成 JSON 字符串字面量
+            try { s = org.json.JSONArray("[" + s + "]").optString(0) } catch (e: Exception) { return null }
+        }
+        return try {
+            val o = org.json.JSONObject(s)
+            val paras = mutableListOf<String>()
+            val arr = o.optJSONArray("p")
+            if (arr != null) for (i in 0 until arr.length()) paras.add(arr.optString(i))
+            PageContext(o.optString("u"), o.optString("t"), paras, o.optString("s"))
+        } catch (e: Exception) { null }
+    }
+
     private fun jsString(s: String): String =
         "'" + s.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n").replace("\r", "") + "'"
 
@@ -540,6 +560,15 @@ class WebViewManager(
     }
 
     fun getWebView(tabId: Int): WebView? = webViews[tabId]
+
+    /** 提取某标签页上下文（URL/标题/正文段落/选中文字）。JS 返回对象，回调在主线程，结果可能为 null（无页/解析失败）。 */
+    fun extractPageContext(tabId: Int, onResult: (PageContext?) -> Unit) {
+        val wv = getWebView(tabId)
+        if (wv == null) { Handler(Looper.getMainLooper()).post { onResult(null) }; return }
+        wv.evaluateJavascript(EXTRACT_PAGE_JS) { result ->
+            Handler(Looper.getMainLooper()).post { onResult(parsePageContext(result)) }
+        }
+    }
 
     fun showTab(tabId: Int) {
         webViews.forEach { (id, view) ->

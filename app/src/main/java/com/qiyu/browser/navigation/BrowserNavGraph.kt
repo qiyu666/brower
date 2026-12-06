@@ -114,7 +114,12 @@ fun BrowserNavHost(
         composable(Destinations.AI_CHAT) {
             AiChatScreen(
                 onBack = { navController.popBackStack() },
-                onNavigateToSettings = { navController.navigate(Destinations.SETTINGS) }
+                onNavigateToSettings = { navController.navigate(Destinations.SETTINGS) },
+                getPageContext = { onResult ->
+                    val tabId = tabsVM.activeTab.value?.id
+                    if (tabId == null) onResult(null)
+                    else webManager.extractPageContext(tabId, onResult)
+                }
             )
         }
         composable(Destinations.CONTAINER) {
