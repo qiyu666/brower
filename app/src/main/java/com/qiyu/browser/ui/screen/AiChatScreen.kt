@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandMore
@@ -75,12 +76,14 @@ fun AiChatScreen(
     val activeProvider by vm.activeProvider.collectAsStateWithLifecycle()
     val providers by vm.providers.collectAsStateWithLifecycle()
     val activeProviderId by vm.activeProviderId.collectAsStateWithLifecycle()
+    val searching by vm.searching.collectAsStateWithLifecycle()
     val configured = vm.isConfigured()
     var input by remember { mutableStateOf("") }
     var showList by remember { mutableStateOf(false) }
     var showPicker by remember { mutableStateOf(false) }
     var modelList by remember { mutableStateOf<List<String>?>(null) }
     var showAddProvider by remember { mutableStateOf(false) }
+    var webSearch by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     // 从浏览器「一键总结」进来：自动抓当前页 + 发默认总结
@@ -178,6 +181,7 @@ fun AiChatScreen(
                                 if (m != null) {
                                     if (m.role == "user") {
                                         if (m.content.startsWith(PAGE_CTX_MARK)) PageUserBubble(m.content)
+                                        else if (m.content.startsWith(SEARCH_MARK)) SearchUserBubble(m.content)
                                         else UserBubble(m.content, m.image) { viewImage = it }
                                     } else {
                                         val prevCtx = messages.subList(0, i).asReversed()
@@ -212,6 +216,16 @@ fun AiChatScreen(
                     }
                 }
             }
+            if (searching) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(8.dp))
+                    Text(AppStrings.t("ai_searching"), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                }
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -219,6 +233,12 @@ fun AiChatScreen(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
+                IconButton(onClick = { webSearch = !webSearch }, enabled = configured) {
+                    Icon(Icons.Filled.Search, AppStrings.t("ai_web_search"),
+                        Modifier.size(20.dp),
+                        tint = if (webSearch) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                }
                 IconButton(onClick = { imagePicker.launch("image/*") }) {
                     Icon(Icons.Default.Add, AppStrings.t("ai_attach_image"),
                         Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
@@ -242,7 +262,8 @@ fun AiChatScreen(
                             val img = pendingImage
                             if (msg.isNotBlank() || img != null) {
                                 input = ""; pendingImage = null
-                                scope.launch { vm.send(msg, img) }
+                                if (webSearch) scope.launch { vm.searchAndSend(msg, img) }
+                                else scope.launch { vm.send(msg, img) }
                             }
                         },
                         enabled = configured && (input.isNotBlank() || pendingImage != null)
@@ -787,6 +808,57 @@ private fun PageUserBubble(content: String) {
             Spacer(Modifier.height(2.dp))
             Text(AppStrings.t("ai_page_ctx_count").replace("{n}", cnt.toString()),
                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f))
+        }
+    }
+}
+
+private const val SEARCH_MARK = "【联网搜索】"
+
+@Composable
+private fun SearchUserBubble(content: String) {
+    val lines = content.lines()
+    val q = lines.firstOrNull { it.startsWith("【用户问题】") }?.removePrefix("【用户问题】")?.trim() ?: ""
+    val results = ArrayList<Pair<String, String>>()
+    for (i in lines.indices) {
+        val l = lines[i]
+        if (l.startsWith("[S") && l.contains("]")) {
+            val ti = l.indexOf(']')
+            val title = l.substring(ti + 1).trim()
+            val url = lines.getOrNull(i + 1)?.trimStart().orEmpty()
+            results.add(title to url)
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalAlignment = Alignment.End) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 420.dp)
+                .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Search, null, Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f))
+                Spacer(Modifier.width(6.dp))
+                Text(AppStrings.t("ai_web_search"), style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f))
+            }
+            if (q.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(q, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onPrimary)
+            }
+            if (results.isNotEmpty()) {
+                Spacer(Modifier.height(2.dp))
+                Text(AppStrings.t("ai_results_count").replace("{n}", results.size.toString()),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f))
+                results.take(4).forEach { (t, u) ->
+                    Text((if (t.isBlank()) u else t), style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp))
+                }
+            }
         }
     }
 }

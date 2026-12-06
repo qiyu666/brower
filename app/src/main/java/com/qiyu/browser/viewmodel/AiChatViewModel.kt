@@ -9,6 +9,7 @@ import com.qiyu.browser.model.Conversation
 import com.qiyu.browser.model.ModelProvider
 import com.qiyu.browser.util.AiClient
 import com.qiyu.browser.util.AppStrings
+import com.qiyu.browser.util.WebSearcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +55,8 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error
+    private val _searching = MutableStateFlow(false)
+    val searching: StateFlow<Boolean> = _searching
 
     private var job: Job? = null
 
@@ -199,6 +202,36 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 _streamingReasoning.value = ""
             }
         }
+    }
+
+    /** 联网搜索后回答：先后台搜索（用户配置的引擎），把结果喂给模型。 */
+    fun searchAndSend(question: String, image: String? = null) {
+        val q = question.trim()
+        if ((q.isEmpty() && image == null) || _streaming.value || _searching.value || !isConfigured()) return
+        _error.value = null
+        _searching.value = true
+        val engine = settings.config.value.searchEngine
+        WebSearcher(getApplication()).search(q, engine, 6) { hits ->
+            scope.launch {
+                _searching.value = false
+                send(buildSearchPrompt(q, hits), image)
+            }
+        }
+    }
+
+    private fun buildSearchPrompt(question: String, hits: List<WebSearcher.Hit>): String {
+        val sb = StringBuilder()
+        sb.append("【联网搜索】\n")
+        if (hits.isEmpty()) sb.append("（未获取到搜索结果）\n")
+        hits.forEachIndexed { i, h ->
+            sb.append("[S").append(i + 1).append("] ").append(h.title).append('\n')
+            sb.append("     ").append(h.url)
+            if (h.snippet.isNotBlank()) sb.append('\n').append("     ").append(h.snippet)
+            sb.append('\n')
+        }
+        sb.append("【用户问题】").append(question)
+        sb.append("\n请结合以上搜索结果回答；引用某条结果时用 [S#] 标注（# 为上方编号）。")
+        return sb.toString()
     }
 
     fun stop() {
