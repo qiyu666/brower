@@ -128,6 +128,27 @@ object AiClient {
     }
 
     /** 各常用端点的预设模型（远端获取失败或无密钥时兜底）。 */
+    /** 非流式单轮对话，返回正文（用于"让模型把用户问题转成搜索词"这类小调用）。 */
+    suspend fun chatOnce(baseUrl: String, apiKey: String, model: String, messages: List<ChatMessage>): String =
+        withContext(Dispatchers.IO) {
+            val conn = URL(normalize(baseUrl) + "/chat/completions").openConnection() as HttpURLConnection
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 60_000
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.setRequestProperty("Authorization", "Bearer " + apiKey.trim())
+            conn.setRequestProperty("Content-Type", "application/json")
+            val ma = JSONArray()
+            for (m in messages) ma.put(JSONObject().put("role", m.role).put("content", m.content))
+            val body = JSONObject().put("model", model).put("stream", false).put("messages", ma)
+            conn.outputStream.use { it.write(body.toString().toByteArray()) }
+            try {
+                if (conn.responseCode != 200) throw IOException("HTTP " + conn.responseCode)
+                val json = JSONObject(conn.inputStream.bufferedReader().readText())
+                json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content", "") ?: ""
+            } finally { conn.disconnect() }
+        }
+
     fun presetModels(baseUrl: String): List<String> {
         val u = baseUrl.lowercase()
         return when {

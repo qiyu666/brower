@@ -219,33 +219,46 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         val q = question.trim()
         if ((q.isEmpty() && image == null) || _streaming.value || _searching.value || !isConfigured()) return
         if (q.length < 6) { send(q, image); return }
+        val p = effectiveProvider() ?: run { send(q, image); return }
         _error.value = null
         _searching.value = true
-        val engine = settings.config.value.searchEngine
-        searcher.search(q, engine, 6) { hits ->
-            val top = hits.firstOrNull()?.url
-            if (top != null) {
-                searcher.read(top) { paras ->
-                    scope.launch { _searching.value = false; send(buildWebPrompt(q, hits, paras), image) }
+        scope.launch {
+            // 1) AI 先想：把用户问题转成简洁搜索词（失败退回原问句）
+            val query = runCatching {
+                val plan = listOf(
+                    ChatMessage("system", "你是搜索助手。把用户的问题转成一条简洁、能搜到答案的搜索关键词或短语（尽量短）。只输出关键词本身，不要解释、不要引号、不要换行。"),
+                    ChatMessage("user", q)
+                )
+                AiClient.chatOnce(p.baseUrl, p.apiKey, p.model, plan).trim().trim('"', ' ').take(80).ifBlank { q }
+            }.getOrDefault(q)
+            // 2) 用 AI 给的词搜索
+            val engine = settings.config.value.searchEngine
+            searcher.search(query, engine, 6) { hits ->
+                val top = hits.firstOrNull()?.url
+                if (top != null) {
+                    searcher.read(top) { paras ->
+                        scope.launch { _searching.value = false; send(buildWebPrompt(q, query, hits, paras), image) }
+                    }
+                } else {
+                    scope.launch { _searching.value = false; send(buildWebPrompt(q, query, hits, emptyList()), image) }
                 }
-            } else {
-                scope.launch { _searching.value = false; send(buildWebPrompt(q, hits, emptyList()), image) }
             }
         }
     }
 
-    private fun buildWebPrompt(q: String, hits: List<WebSearcher.Hit>, paras: List<String>): String {
+    private fun buildWebPrompt(q: String, query: String, hits: List<WebSearcher.Hit>, paras: List<String>): String {
         val sb = StringBuilder()
-        sb.append("【联网搜索】\n")
+        sb.append("【系统已联网】\n")
+        sb.append("搜索词: ").append(query).append('\n')
         sb.append("搜索结果（引用用 [S#]）：\n")
-        if (hits.isEmpty()) sb.append("（无结果）\n")
+        if (hits.isEmpty()) sb.append("（本次搜索未取到结果）\n")
         hits.forEachIndexed { i, h -> sb.append("[S").append(i + 1).append("] ").append(h.title).append(" <").append(h.url).append(">\n") }
         if (paras.isNotEmpty()) {
             sb.append("网页正文（首条结果页，引用用 [P#]）：\n")
-            paras.forEachIndexed { i, p -> sb.append("[P").append(i + 1).append("] ").append(p).append('\n') }
+            paras.forEachIndexed { i, pr -> sb.append("[P").append(i + 1).append("] ").append(pr).append('\n') }
         }
         sb.append("【用户问题】").append(q)
-        sb.append("\n请结合搜索结果与网页正文回答；引用时用 [S#]（结果）或 [P#]（正文段落）标注。")
+        sb.append("\n请基于以上搜索结果与网页正文回答用户问题；引用时用 [S#]（搜索结果）或 [P#]（网页正文段落）。")
         return sb.toString()
     }
 
