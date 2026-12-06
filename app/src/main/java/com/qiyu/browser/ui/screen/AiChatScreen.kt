@@ -755,19 +755,36 @@ private const val PAGE_CTX_MARK = "【网页上下文】"
 private fun pageCites(answer: String, ctx: String?): List<Pair<Int, String>> {
     if (ctx.isNullOrBlank() || !ctx.startsWith(PAGE_CTX_MARK)) return emptyList()
     val map = HashMap<Int, String>()
-    Regex("\\[(\\d+)\\]\s+(.+)").findAll(ctx).forEach {
-        val n = it.groupValues[1].toIntOrNull(); if (n != null) map[n] = it.groupValues[2].trim()
+    for (line in ctx.lines()) {
+        val a = line.indexOf('['); if (a < 0) continue
+        val b = line.indexOf(']', a); if (b < 0) continue
+        val n = line.substring(a + 1, b).toIntOrNull() ?: continue
+        if (n > 0) map[n] = line.substring(b + 1).trimStart(' ', '\t')
     }
-    val refs = Regex("\\[(\\d+)\\]").findAll(answer).mapNotNull { it.groupValues[1].toIntOrNull() }.distinct().sorted()
-    return refs.mapNotNull { n -> map[n]?.let { n to it } }.toList()
+    val refs = LinkedHashSet<Int>()
+    var i = answer.indexOf('[')
+    while (i >= 0) {
+        val c = answer.indexOf(']', i)
+        if (c < 0) break
+        answer.substring(i + 1, c).toIntOrNull()?.let { refs.add(it) }
+        i = answer.indexOf('[', c + 1)
+    }
+    return refs.sorted().mapNotNull { n -> map[n]?.let { n to it } }.toList()
 }
+
+private fun countBracketed(s: String): Int {
+    var c = 0; var i = s.indexOf('[')
+    while (i >= 0) { val b = s.indexOf(']', i); if (b < 0) break; s.substring(i + 1, b).toIntOrNull()?.let { c++ }; i = s.indexOf('[', b + 1) }
+    return c
+}
+
 
 @Composable
 private fun PageUserBubble(content: String) {
     val lines = content.lineSequence().toList()
     val title = lines.firstOrNull { it.startsWith("标题: ") }?.removePrefix("标题: ") ?: ""
     val q = lines.firstOrNull { it.startsWith("用户问题: ") }?.removePrefix("用户问题: ") ?: ""
-    val cnt = Regex("\\[\\d+\\]").findAll(content).count()
+    val cnt = countBracketed(content)
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalAlignment = Alignment.End) {
         Column(
             modifier = Modifier

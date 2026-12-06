@@ -36,7 +36,7 @@ class WebViewManager(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
         /** 提取网页上下文：返回 {u:URL, t:标题, s:选中, p:正文段落[]}。JS 返回对象 → evaluateJavascript 给 JSON 文本。 */
-        private const val EXTRACT_PAGE_JS = """
+        private val EXTRACT_PAGE_JS = """
         (function(){try{var s=(window.getSelection?window.getSelection().toString():'')||'';var r=document.querySelector('article')||document.querySelector('main')||document.body;var t=(r.innerText||'').replace(/[ \t]+/g,' ');var ps=t.split(/\n\n+/).map(function(x){return x.trim()}).filter(function(x){return x.length>0});var out=[];var tot=0;for(var i=0;i<ps.length&&tot<12000;i++){var p=ps[i];if(p.length>700)p=p.substring(0,700);out.push(p);tot+=p.length;}return {u:location.href,t:document.title,s:s.substring(0,3000),p:out};}catch(e){return {u:location.href,t:document.title||'',s:'',p:[]};}})()
         """.trimIndent()
 
