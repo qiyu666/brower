@@ -759,7 +759,7 @@ private fun pageCites(answer: String, ctx: String?): List<Pair<Int, String>> {
         val n = it.groupValues[1].toIntOrNull(); if (n != null) map[n] = it.groupValues[2].trim()
     }
     val refs = Regex("\\[(\\d+)\\]").findAll(answer).mapNotNull { it.groupValues[1].toIntOrNull() }.distinct().sorted()
-    return refs.mapNotNull { n -> map[n]?.let { n to it } }
+    return refs.mapNotNull { n -> map[n]?.let { n to it } }.toList()
 }
 
 @Composable
