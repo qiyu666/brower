@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.core.content.FileProvider
 import com.qiyu.browser.util.AppStrings
+import com.qiyu.browser.ui.component.UsageStatsDialog
 import com.qiyu.browser.util.UpdateChecker
 import com.qiyu.browser.viewmodel.SettingsViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -59,6 +60,7 @@ fun SettingsScreen(
     var aiModelError by remember { mutableStateOf<String?>(null) }
     var addProviderDialog by remember { mutableStateOf(false) }
     var providerListDialog by remember { mutableStateOf(false) }
+    var statsDialog by remember { mutableStateOf(false) }
     var updateState by remember { mutableStateOf<UpdateCheckState>(UpdateCheckState.Idle) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -502,6 +504,13 @@ SettingRow(
     addProviderDialog = true
 }
 
+SettingRow(
+    title = AppStrings.t("ai_stats_title"),
+    value = ""
+) {
+    statsDialog = true
+}
+
 
             // Homepage
             Spacer(modifier = Modifier.height(16.dp))
@@ -670,6 +679,9 @@ SettingRow(
             onDelete = { viewModel.deleteProvider(it) },
             onClose = { providerListDialog = false }
         )
+    }
+    if (statsDialog) {
+        UsageStatsDialog(onClose = { statsDialog = false })
     }
     if (aiUrlDialog) {
         AlertDialog(

@@ -13,8 +13,8 @@ import com.qiyu.browser.model.DownloadItem
 import com.qiyu.browser.model.HistoryItem
 
 @Database(
-    entities = [Bookmark::class, HistoryItem::class, DownloadItem::class, Conversation::class, AiMessage::class],
-    version = 5,
+    entities = [Bookmark::class, HistoryItem::class, DownloadItem::class, Conversation::class, AiMessage::class, UsageStats::class],
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -23,6 +23,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun historyDao(): HistoryDao
     abstract fun downloadDao(): DownloadDao
     abstract fun conversationDao(): ConversationDao
+    abstract fun usageStatsDao(): UsageStatsDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -65,6 +66,24 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS usage_stats (" +
+                        "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "ts INTEGER NOT NULL, " +
+                        "provider TEXT NOT NULL, " +
+                        "model TEXT NOT NULL, " +
+                        "promptTokens INTEGER NOT NULL, " +
+                        "completionTokens INTEGER NOT NULL, " +
+                        "totalTokens INTEGER NOT NULL)"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_usage_stats_ts ON usage_stats (ts)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_usage_stats_provider ON usage_stats (provider)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_usage_stats_model ON usage_stats (model)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -74,7 +93,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "nova_browser.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build()
                 INSTANCE = instance
                 instance
             }

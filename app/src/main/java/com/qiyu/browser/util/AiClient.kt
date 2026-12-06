@@ -43,7 +43,8 @@ object AiClient {
         model: String,
         messages: List<ChatMessage>,
         onDelta: (String) -> Unit,
-        onReasoning: (String) -> Unit = { }
+        onReasoning: (String) -> Unit = { },
+        onUsage: (prompt: Int, completion: Int, total: Int) -> Unit = { _, _, _ -> }
     ): String = withContext(Dispatchers.IO) {
         val conn = URL(normalize(baseUrl) + "/chat/completions").openConnection() as HttpURLConnection
         conn.connectTimeout = 20_000
@@ -57,6 +58,7 @@ object AiClient {
         val body = JSONObject().apply {
             put("model", model)
             put("stream", true)
+            put("stream_options", JSONObject().put("include_usage", true))
             val ma = JSONArray()
             for (m in messages) {
                 val obj = JSONObject()
@@ -95,14 +97,22 @@ object AiClient {
                     if (data == "[DONE]") break
                     try {
                         val obj = JSONObject(data)
+                        // 用量统计：OpenAI 兼容在最后一帧带 usage（需 stream_options.include_usage）
+                        obj.optJSONObject("usage")?.let { u ->
+                            val p = u.optInt("prompt_tokens", 0)
+                            val c = u.optInt("completion_tokens", 0)
+                            val t = u.optInt("total_tokens", p + c)
+                            if (t > 0) onUsage(p, c, t)
+                        }
                         val deltaObj = obj.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
                         if (deltaObj != null) {
-                            // 推理模型先出思考过程（reasoning_content/reasoning），再出正文（content）
-                            val reasoning = deltaObj.optString("reasoning_content", "")
-                                .ifEmpty { deltaObj.optString("reasoning", "") }
-                            if (reasoning.isNotEmpty()) onReasoning(reasoning)
-                            val content = deltaObj.optString("content", "")
-                            if (content.isNotEmpty()) {
+                            // JSON null 会被 optString 强转成 "null"，必须用 isNull 过滤（否则思考区狂刷 null）
+                            val r1 = if (deltaObj.isNull("reasoning_content")) "" else deltaObj.optString("reasoning_content", "")
+                            val r2 = if (deltaObj.isNull("reasoning")) "" else deltaObj.optString("reasoning", "")
+                            val reasoning = r1.ifEmpty { r2 }
+                            if (reasoning.isNotEmpty() && reasoning != "null") onReasoning(reasoning)
+                            val content = if (deltaObj.isNull("content")) "" else deltaObj.optString("content", "")
+                            if (content.isNotEmpty() && content != "null") {
                                 sb.append(content)
                                 onDelta(content)
                             }

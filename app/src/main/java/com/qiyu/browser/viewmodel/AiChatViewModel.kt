@@ -10,6 +10,7 @@ import com.qiyu.browser.model.ModelProvider
 import com.qiyu.browser.util.AiClient
 import com.qiyu.browser.util.AppStrings
 import com.qiyu.browser.util.WebSearcher
+import com.qiyu.browser.data.local.UsageStats
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +34,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
 
     private val settings = (application as NovaBrowserApp).settingsRepository
     private val conv = (application as NovaBrowserApp).conversationRepository
+    private val usageDao = (application as NovaBrowserApp).database.usageStatsDao()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val _conversations = MutableStateFlow<List<Conversation>>(emptyList())
@@ -170,6 +172,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 base.dropLast(1) + ChatMessage(last.role, last.content, image)
             } else base
             val reasoningBuilder = StringBuilder()
+            var upTokens = 0; var ucTokens = 0; var utTokens = 0
             try {
                 val full = AiClient.streamChat(
                     p.baseUrl, p.apiKey, p.model, req,
@@ -177,11 +180,15 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                     onReasoning = { r ->
                         reasoningBuilder.append(r)
                         _streamingReasoning.value = reasoningBuilder.toString()
-                    }
+                    },
+                    onUsage = { pr, co, to -> upTokens = pr; ucTokens = co; utTokens = to }
                 )
                 val reasoning = reasoningBuilder.toString().ifEmpty { null }
                 if (full.isNotEmpty() || reasoning != null) {
                     conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = full, reasoning = reasoning))
+                }
+                if (utTokens > 0) {
+                    runCatching { usageDao.insert(UsageStats(provider = p.name, model = p.model, promptTokens = upTokens, completionTokens = ucTokens, totalTokens = utTokens)) }
                 }
             } catch (e: CancellationException) {
                 val partial = _streamingText.value
