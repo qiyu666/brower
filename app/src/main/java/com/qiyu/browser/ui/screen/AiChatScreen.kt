@@ -774,7 +774,7 @@ private fun PageUserBubble(content: String) {
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Link, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f))
+                Icon(Icons.Filled.AutoAwesome, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f))
                 Spacer(Modifier.width(6.dp))
                 Text(title.ifBlank { AppStrings.t("ai_page_attached") },
                     style = MaterialTheme.typography.labelMedium,
