@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Resources
 import com.qiyu.browser.model.BrowserConfig
 import com.qiyu.browser.model.ModelProvider
+import com.qiyu.browser.util.SecretsCrypto
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
@@ -100,7 +101,7 @@ class SettingsRepository(private val context: Context) {
                 put("id", p.id)
                 put("name", p.name)
                 put("baseUrl", p.baseUrl)
-                put("apiKey", p.apiKey)
+                put("apiKey", SecretsCrypto.encrypt(p.apiKey))
                 put("model", p.model)
                 put("builtin", p.builtin)
             })
@@ -115,7 +116,7 @@ class SettingsRepository(private val context: Context) {
                 val arr = JSONArray(raw)
                 return (0 until arr.length()).map { i ->
                     val o = arr.getJSONObject(i)
-                    ModelProvider(o.getLong("id"), o.getString("name"), o.optString("baseUrl"), o.optString("apiKey"), o.optString("model"), o.optBoolean("builtin"))
+                    ModelProvider(o.getLong("id"), o.getString("name"), o.optString("baseUrl"), SecretsCrypto.decrypt(o.optString("apiKey")), o.optString("model"), o.optBoolean("builtin"))
                 }
             } catch (e: Exception) {
             }
@@ -148,7 +149,7 @@ class SettingsRepository(private val context: Context) {
             useDesktopMode = prefs.getBoolean("use_desktop", false),
             downloadDir = prefs.getString("download_dir", "default") ?: "default",
             aiBaseUrl = prefs.getString("ai_base_url", "") ?: "",
-            aiApiKey = prefs.getString("ai_api_key", "") ?: "",
+            aiApiKey = SecretsCrypto.decrypt(prefs.getString("ai_api_key", "") ?: ""),
             aiModel = prefs.getString("ai_model", "") ?: ""
         )
     }
@@ -208,7 +209,7 @@ class SettingsRepository(private val context: Context) {
             putBoolean("use_desktop", config.useDesktopMode)
             putString("download_dir", config.downloadDir)
             putString("ai_base_url", config.aiBaseUrl)
-            putString("ai_api_key", config.aiApiKey)
+            putString("ai_api_key", SecretsCrypto.encrypt(config.aiApiKey))
             putString("ai_model", config.aiModel)
         }.apply()
     }

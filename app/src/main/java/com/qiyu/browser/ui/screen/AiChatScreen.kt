@@ -83,7 +83,6 @@ fun AiChatScreen(
     var showPicker by remember { mutableStateOf(false) }
     var modelList by remember { mutableStateOf<List<String>?>(null) }
     var showAddProvider by remember { mutableStateOf(false) }
-    var webSearch by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     // 从浏览器「一键总结」进来：自动抓当前页 + 发默认总结
@@ -233,12 +232,6 @@ fun AiChatScreen(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
-                IconButton(onClick = { webSearch = !webSearch }, enabled = configured) {
-                    Icon(Icons.Filled.Search, AppStrings.t("ai_web_search"),
-                        Modifier.size(20.dp),
-                        tint = if (webSearch) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-                }
                 IconButton(onClick = { imagePicker.launch("image/*") }) {
                     Icon(Icons.Default.Add, AppStrings.t("ai_attach_image"),
                         Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
@@ -262,8 +255,7 @@ fun AiChatScreen(
                             val img = pendingImage
                             if (msg.isNotBlank() || img != null) {
                                 input = ""; pendingImage = null
-                                if (webSearch) scope.launch { vm.searchAndSend(msg, img) }
-                                else scope.launch { vm.send(msg, img) }
+                                scope.launch { vm.smartSend(msg, img) }
                             }
                         },
                         enabled = configured && (input.isNotBlank() || pendingImage != null)
@@ -819,13 +811,14 @@ private fun SearchUserBubble(content: String) {
     val lines = content.lines()
     val q = lines.firstOrNull { it.startsWith("【用户问题】") }?.removePrefix("【用户问题】")?.trim() ?: ""
     val results = ArrayList<Pair<String, String>>()
-    for (i in lines.indices) {
-        val l = lines[i]
+    for (l in lines) {
         if (l.startsWith("[S") && l.contains("]")) {
             val ti = l.indexOf(']')
-            val title = l.substring(ti + 1).trim()
-            val url = lines.getOrNull(i + 1)?.trimStart().orEmpty()
-            results.add(title to url)
+            var rest = l.substring(ti + 1).trim()
+            var url = ""
+            val lt = rest.indexOf('<'); val gt = rest.lastIndexOf('>')
+            if (lt >= 0 && gt > lt) { url = rest.substring(lt + 1, gt); rest = rest.substring(0, lt).trim() }
+            results.add(rest to url)
         }
     }
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalAlignment = Alignment.End) {

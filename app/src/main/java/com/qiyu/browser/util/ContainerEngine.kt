@@ -9,6 +9,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import android.system.Os
 import java.util.zip.GZIPInputStream
+import java.security.MessageDigest
 
 /** 容器(pRoot) 引擎：下载发行版 rootfs、解压、起 proot shell。 */
 class ContainerEngine(context: Context) {
@@ -102,6 +103,12 @@ class ContainerEngine(context: Context) {
                             }
                         }
                     }
+                    // 完整性校验：rootfs 仓库若发布了 <file>.sha256 则校验，不匹配就换下一个代理（防篡改/坏包）
+                    val expected = fetchSha256(prefix, info.file)
+                    if (expected != null && sha256Hex(tgz) != expected) {
+                        try { tgz.delete() } catch (_: Exception) {}
+                        continue
+                    }
                     val dest = rootfsDir(info.id)
                     dest.deleteRecursively()
                     extractTarGz(tgz, dest)
@@ -114,6 +121,28 @@ class ContainerEngine(context: Context) {
             }
             ok
         }
+
+    /** 下载某 rootfs 文件的 SHA256（rootfs 仓库需发布 <file>.sha256；取首个 64 位十六进制）。不可用返回 null。 */
+    private fun fetchSha256(prefix: String, file: String): String? {
+        return try {
+            val conn = URL(prefix + rawBase + file + ".sha256").openConnection() as HttpURLConnection
+            conn.connectTimeout = 10000
+            conn.readTimeout = 15000
+            conn.connect()
+            if (conn.responseCode != 200) return null
+            conn.inputStream.bufferedReader().readText().trim().split(Regex("\\s+")).firstOrNull()?.take(64)?.lowercase()
+        } catch (e: Exception) { null }
+    }
+
+    /** 计算文件 SHA256（十六进制小写）。 */
+    private fun sha256Hex(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream.use { ins ->
+            val buf = ByteArray(65536)
+            while (true) { val n = ins.read(buf); if (n < 0) break; md.update(buf, 0, n) }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
 
     /** 起一个 proot shell。返回 Process 或失败原因（以 "!" 开头）供界面提示。 */
     fun launchShell(info: DistroInfo): Any {

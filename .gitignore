@@ -12,3 +12,7 @@
 *.aab
 local.properties
 push_to_github.py
+
+# 签名密钥不进仓库
+*.keystore
+*.jks

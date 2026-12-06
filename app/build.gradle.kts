@@ -9,12 +9,20 @@ android {
     namespace = "com.qiyu.browser"
     compileSdk = 34
 
+    // 签名密钥不再进仓库/写死在脚本：从 env 或 local.properties（CI 由 GitHub Secret 写入）读取。
+    // 提供了 keystore 就用它（稳定签名、可覆盖安装）；否则回退 AGP 自动生成的 debug keystore。
     signingConfigs {
-        create("qiyu") {
-            storeFile = file("qiyu-debug.keystore")
-            storePassword = "qiyu1234"
-            keyAlias = "qiyu"
-            keyPassword = "qiyu1234"
+        val ksFile = System.getenv("KS_FILE") ?: (findProperty("ksFile") as? String)
+        val ksPass = System.getenv("KS_PASS") ?: (findProperty("ksPass") as? String) ?: ""
+        val ksAlias = System.getenv("KS_ALIAS") ?: (findProperty("ksAlias") as? String) ?: "qiyu"
+        val ksKeyPass = System.getenv("KS_KEYPASS") ?: (findProperty("ksKeyPass") as? String) ?: ""
+        if (ksFile != null && java.io.File(ksFile).exists()) {
+            create("qiyu") {
+                storeFile = java.io.File(ksFile)
+                storePassword = ksPass
+                keyAlias = ksAlias
+                keyPassword = ksKeyPass
+            }
         }
     }
 
@@ -28,7 +36,8 @@ android {
 
     buildTypes {
         debug {
-            signingConfig = signingConfigs.getByName("qiyu")
+            signingConfig = if (signingConfigs.findByName("qiyu") != null)
+                signingConfigs.getByName("qiyu") else signingConfigs.getByName("debug")
         }
         release {
             isMinifyEnabled = true

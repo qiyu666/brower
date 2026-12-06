@@ -24,6 +24,17 @@ jobs:
       - name: Build APK
         run: |
           echo "sdk.dir=${ANDROID_SDK_ROOT}" > local.properties
+          # 可选：若配置了签名密钥 secret，则还原 keystore + 把签名参数写进 local.properties（稳定签名、可覆盖安装）
+          if [ -n "${{ secrets.QIYU_KEYSTORE }}" ]; then
+            echo "${{ secrets.QIYU_KEYSTORE }}" | base64 -d > .qiyu.keystore
+            echo "ksFile=.qiyu.keystore" >> local.properties
+            echo "ksPass=${{ secrets.QIYU_KS_PASS }}" >> local.properties
+            echo "ksAlias=${{ secrets.QIYU_KS_ALIAS }}" >> local.properties
+            echo "ksKeyPass=${{ secrets.QIYU_KS_KEYPASS }}" >> local.properties
+            echo "使用 secret 提供的签名密钥"
+          else
+            echo "未配置 QIYU_KEYSTORE，用 AGP 自动 debug keystore"
+          fi
           gradle assembleDebug --no-daemon -x lint
 
       - name: Upload APK

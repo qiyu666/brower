@@ -16,6 +16,46 @@ class WebSearcher(context: Context) {
 
     data class Hit(val title: String, val url: String, val snippet: String = "")
 
+    /** 读取一个网页的正文（后台 WebView 加载 + 抽主内容，按段落切分、截断）。onResult 主线程。 */
+    fun read(url: String, cap: Int = 8, onResult: (List<String>) -> Unit) {
+        val done = java.util.concurrent.atomic.AtomicBoolean(false)
+        val wv = WebView(appCtx)
+        wv.settings.javaScriptEnabled = true
+        wv.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, loadedUrl: String) {
+                if (!done.compareAndSet(false, true)) return
+                view.evaluateJavascript(READ_TEXT_JS) { json ->
+                    wv.destroy()
+                    main.post { onResult(parseParagraphs(json, cap)) }
+                }
+            }
+            override fun onReceivedError(view: WebView, errorCode: Int, description: String?, failingUrl: String?) {
+                if (done.compareAndSet(false, true)) main.post { onResult(emptyList()) }
+            }
+        }
+        main.postDelayed({ if (done.compareAndSet(false, true)) { runCatching { wv.destroy() }; onResult(emptyList()) } }, 20000)
+        wv.loadUrl(url)
+    }
+
+    private fun parseParagraphs(json: String?, cap: Int): List<String> {
+        var s = json?.trim() ?: return emptyList()
+        if (s.isEmpty()) return emptyList()
+        if (s.startsWith("\"")) { try { s = org.json.JSONArray("[" + s + "]").optString(0) } catch (e: Exception) { return emptyList() } }
+        return try {
+            val arr = org.json.JSONArray(s)
+            val out = ArrayList<String>()
+            var total = 0
+            for (i in 0 until arr.length()) {
+                val p = arr.optString(i).trim()
+                if (p.length < 4) continue
+                out.add(p)
+                total += p.length
+                if (out.size >= cap || total > 9000) break
+            }
+            out
+        } catch (e: Exception) { emptyList() }
+    }
+
     fun search(query: String, engine: String, limit: Int = 6, onResult: (List<Hit>) -> Unit) {
         val done = java.util.concurrent.atomic.AtomicBoolean(false)
         val wv = WebView(appCtx)
@@ -59,8 +99,11 @@ class WebSearcher(context: Context) {
         } catch (e: Exception) { emptyList() }
     }
 
-    companion object {
-        /** 提取搜索结果：{t:标题, u:链接, s:摘要}。跳过引擎自身域、过短标题、重复项。 */
+        /** 提取网页主正文为段落数组（正文区 innerText 按双空行切）。 */
+        private const val READ_TEXT_JS = """
+        (function(){try{var r=document.querySelector('article')||document.querySelector('main')||document.body;var t=(r.innerText||'').replace(/[ \t]+/g,' ');var ps=t.split(/\n\n+/).map(function(x){return x.trim()}).filter(function(x){return x.length>15});return JSON.stringify(ps.slice(0,40));}catch(e){return JSON.stringify([]);}})()
+        """
+
         private const val EXTRACT_JS = """
         (function(){var out=[];var seen={};var ls=document.querySelectorAll('a[href]');for(var i=0;i<ls.length&&out.length<12;i++){var a=ls[i];var u=a.href||'';if(!/^https?:/i.test(u))continue;var host=(u.split('/')[2]||'').toLowerCase();if(/(google|gstatic|bing\.com|microsoft|baidu\.com|baidu\.cn|duckduckgo|yahoo|search\.)/.test(host))continue;var t=(a.innerText||a.textContent||'').trim().replace(/\s+/g,' ');if(t.length<6||t.length>160)continue;var hu=u.split('/')[2]||'';if(hu.length<4)continue;if(seen[hu+'|'+t])continue;seen[hu+'|'+t]=1;var sn='';var p=a.parentElement;var d=0;while(p&&d<4){var s2=(p.innerText||'').trim().replace(/\s+/g,' ');if(s2.length>t.length+20){sn=s2;break;}p=p.parentElement;d++;}out.push({t:t,u:u,s:sn.slice(0,300)});}return JSON.stringify(out);})()
         """

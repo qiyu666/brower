@@ -205,32 +205,40 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /** 联网搜索后回答：先后台搜索（用户配置的引擎），把结果喂给模型。 */
-    fun searchAndSend(question: String, image: String? = null) {
+    private val searcher = WebSearcher(getApplication())
+
+    /** 自动联网：问题足够长就搜索 + 读首条结果页正文，一起喂模型；短消息走普通问答。 */
+    fun smartSend(question: String, image: String? = null) {
         val q = question.trim()
         if ((q.isEmpty() && image == null) || _streaming.value || _searching.value || !isConfigured()) return
+        if (q.length < 6) { send(q, image); return }
         _error.value = null
         _searching.value = true
         val engine = settings.config.value.searchEngine
-        WebSearcher(getApplication()).search(q, engine, 6) { hits ->
-            scope.launch {
-                _searching.value = false
-                send(buildSearchPrompt(q, hits), image)
+        searcher.search(q, engine, 6) { hits ->
+            val top = hits.firstOrNull()?.url
+            if (top != null) {
+                searcher.read(top) { paras ->
+                    scope.launch { _searching.value = false; send(buildWebPrompt(q, hits, paras), image) }
+                }
+            } else {
+                scope.launch { _searching.value = false; send(buildWebPrompt(q, hits, emptyList()), image) }
             }
         }
     }
 
-    private fun buildSearchPrompt(question: String, hits: List<WebSearcher.Hit>): String {
+    private fun buildWebPrompt(q: String, hits: List<WebSearcher.Hit>, paras: List<String>): String {
         val sb = StringBuilder()
         sb.append("【联网搜索】\n")
-        if (hits.isEmpty()) sb.append("（未获取到搜索结果）\n")
-        hits.forEachIndexed { i, h ->
-            sb.append("[S").append(i + 1).append("] ").append(h.title).append('\n')
-            sb.append("     ").append(h.url)
-            if (h.snippet.isNotBlank()) sb.append('\n').append("     ").append(h.snippet)
-            sb.append('\n')
+        sb.append("搜索结果（引用用 [S#]）：\n")
+        if (hits.isEmpty()) sb.append("（无结果）\n")
+        hits.forEachIndexed { i, h -> sb.append("[S").append(i + 1).append("] ").append(h.title).append(" <").append(h.url).append(">\n") }
+        if (paras.isNotEmpty()) {
+            sb.append("网页正文（首条结果页，引用用 [P#]）：\n")
+            paras.forEachIndexed { i, p -> sb.append("[P").append(i + 1).append("] ").append(p).append('\n') }
         }
-        sb.append("【用户问题】").append(question)
-        sb.append("\n请结合以上搜索结果回答；引用某条结果时用 [S#] 标注（# 为上方编号）。")
+        sb.append("【用户问题】").append(q)
+        sb.append("\n请结合搜索结果与网页正文回答；引用时用 [S#]（结果）或 [P#]（正文段落）标注。")
         return sb.toString()
     }
 
