@@ -137,7 +137,7 @@ class ContainerEngine(context: Context) {
     /** 计算文件 SHA256（十六进制小写）。 */
     private fun sha256Hex(file: File): String {
         val md = MessageDigest.getInstance("SHA-256")
-        file.inputStream.use { ins ->
+        file.inputStream().use { ins ->
             val buf = ByteArray(65536)
             while (true) { val n = ins.read(buf); if (n < 0) break; md.update(buf, 0, n) }
         }
