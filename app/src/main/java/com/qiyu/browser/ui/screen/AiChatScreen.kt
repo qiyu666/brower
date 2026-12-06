@@ -52,7 +52,6 @@ import com.qiyu.browser.model.ModelProvider
 import com.qiyu.browser.ui.component.MarkdownText
 import com.qiyu.browser.util.AppStrings
 import com.qiyu.browser.util.PageContext
-import androidx.compose.material.icons.filled.Link
 import com.qiyu.browser.viewmodel.AiChatViewModel
 import kotlinx.coroutines.launch
 
@@ -79,7 +78,6 @@ fun AiChatScreen(
     var input by remember { mutableStateOf("") }
     var showList by remember { mutableStateOf(false) }
     var showPicker by remember { mutableStateOf(false) }
-    var attachedPage by remember { mutableStateOf<PageContext?>(null) }
     var modelList by remember { mutableStateOf<List<String>?>(null) }
     var showAddProvider by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -203,23 +201,6 @@ fun AiChatScreen(
                     }
                 }
             }
-            if (attachedPage != null) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Filled.Link, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(6.dp))
-                    Text(AppStrings.t("ai_page_attached") + "「" + (attachedPage?.title ?: "") + "」",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { attachedPage = null }) {
-                        Text("✕", style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-                    }
-                }
-            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -227,11 +208,16 @@ fun AiChatScreen(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
-                IconButton(onClick = { getPageContext { attachedPage = it } }, enabled = configured) {
-                    Icon(Icons.Filled.Link, AppStrings.t("ai_ask_page"),
+                IconButton(onClick = {
+                    getPageContext { ctx ->
+                        ctx?.let { page ->
+                            scope.launch { vm.send(page.buildPrompt(AppStrings.t("ai_page_default_q"))) }
+                        }
+                    }
+                }, enabled = configured) {
+                    Icon(Icons.Filled.AutoAwesome, AppStrings.t("ai_ask_page"),
                         Modifier.size(20.dp),
-                        tint = if (attachedPage != null) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                        tint = MaterialTheme.colorScheme.primary)
                 }
                 IconButton(onClick = { imagePicker.launch("image/*") }) {
                     Icon(Icons.Default.Add, AppStrings.t("ai_attach_image"),
@@ -252,19 +238,14 @@ fun AiChatScreen(
                 } else {
                     IconButton(
                         onClick = {
-                            val q = input
+                            val msg = input
                             val img = pendingImage
-                            val page = attachedPage
-                            if (page != null) {
-                                val text = page.buildPrompt(q.ifBlank { AppStrings.t("ai_page_default_q") })
-                                input = ""; pendingImage = null; attachedPage = null
-                                scope.launch { vm.send(text, img) }
-                            } else if (q.isNotBlank() || img != null) {
+                            if (msg.isNotBlank() || img != null) {
                                 input = ""; pendingImage = null
-                                scope.launch { vm.send(q, img) }
+                                scope.launch { vm.send(msg, img) }
                             }
                         },
-                        enabled = configured && (input.isNotBlank() || pendingImage != null || attachedPage != null)
+                        enabled = configured && (input.isNotBlank() || pendingImage != null)
                     ) { Icon(Icons.Default.Send, AppStrings.t("ai_send")) }
                 }
             }
