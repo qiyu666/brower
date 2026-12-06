@@ -99,6 +99,7 @@ class WebSearcher(context: Context) {
         } catch (e: Exception) { emptyList() }
     }
 
+    companion object {
         /** 提取网页主正文为段落数组（正文区 innerText 按双空行切）。 */
         private const val READ_TEXT_JS = """
         (function(){try{var r=document.querySelector('article')||document.querySelector('main')||document.body;var t=(r.innerText||'').replace(/[ \t]+/g,' ');var ps=t.split(/\n\n+/).map(function(x){return x.trim()}).filter(function(x){return x.length>15});return JSON.stringify(ps.slice(0,40));}catch(e){return JSON.stringify([]);}})()
