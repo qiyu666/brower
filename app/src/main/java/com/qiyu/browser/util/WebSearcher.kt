@@ -57,31 +57,32 @@ class WebSearcher(context: Context) {
     }
 
     fun search(query: String, engine: String, limit: Int = 6, onResult: (List<Hit>) -> Unit) {
+        // 先用用户配置的引擎扫；抽不到结果就用 DuckDuckGo HTML 兑底（服务端渲染、好抽）
+        searchUrl(WebUtils.buildSearchUrl(query, engine), limit) { hits ->
+            if (hits.isNotEmpty()) onResult(hits)
+            else searchUrl("https://html.duckduckgo.com/html/?q=" + java.net.URLEncoder.encode(query, "UTF-8"), limit, onResult)
+        }
+    }
+
+    /** 加载任意搜索结果页 URL 并抽取结果。 */
+    private fun searchUrl(url: String, limit: Int, onResult: (List<Hit>) -> Unit) {
         val done = java.util.concurrent.atomic.AtomicBoolean(false)
         val wv = WebView(appCtx)
-        wv.settings.javaScriptEnabled = true
+        runCatching {
+            wv.settings.javaScriptEnabled = true
+            wv.settings.userAgentString = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+        }
         wv.webViewClient = object : WebViewClient() {
-            override fun onPageFinished(view: WebView, url: String) {
+            override fun onPageFinished(view: WebView, u: String) {
                 if (!done.compareAndSet(false, true)) return
-                view.evaluateJavascript(EXTRACT_JS) { json ->
-                    wv.destroy()
-                    main.post { onResult(parse(json, limit)) }
-                }
+                view.evaluateJavascript(EXTRACT_JS) { json -> wv.destroy(); main.post { onResult(parse(json, limit)) } }
             }
             override fun onReceivedError(view: WebView, errorCode: Int, description: String?, failingUrl: String?) {
-                if (done.compareAndSet(false, true)) {
-                    main.post { onResult(emptyList()) }
-                }
+                if (done.compareAndSet(false, true)) main.post { onResult(emptyList()) }
             }
         }
-        // 兜底超时
-        main.postDelayed({
-            if (done.compareAndSet(false, true)) {
-                runCatching { wv.destroy() }
-                onResult(emptyList())
-            }
-        }, 15000)
-        wv.loadUrl(WebUtils.buildSearchUrl(query, engine))
+        main.postDelayed({ if (done.compareAndSet(false, true)) { runCatching { wv.destroy() }; onResult(emptyList()) } }, 15000)
+        wv.loadUrl(url)
     }
 
     private fun parse(json: String?, limit: Int): List<Hit> {
@@ -106,7 +107,11 @@ class WebSearcher(context: Context) {
         """
 
         private const val EXTRACT_JS = """
-        (function(){var out=[];var seen={};var ls=document.querySelectorAll('a[href]');for(var i=0;i<ls.length&&out.length<12;i++){var a=ls[i];var u=a.href||'';if(!/^https?:/i.test(u))continue;var host=(u.split('/')[2]||'').toLowerCase();if(/(google|gstatic|bing\.com|microsoft|baidu\.com|baidu\.cn|duckduckgo|yahoo|search\.)/.test(host))continue;var t=(a.innerText||a.textContent||'').trim().replace(/\s+/g,' ');if(t.length<6||t.length>160)continue;var hu=u.split('/')[2]||'';if(hu.length<4)continue;if(seen[hu+'|'+t])continue;seen[hu+'|'+t]=1;var sn='';var p=a.parentElement;var d=0;while(p&&d<4){var s2=(p.innerText||'').trim().replace(/\s+/g,' ');if(s2.length>t.length+20){sn=s2;break;}p=p.parentElement;d++;}out.push({t:t,u:u,s:sn.slice(0,300)});}return JSON.stringify(out);})()
+        (function(){var out=[],seen={};
+        function real(h){try{var u=new URL(h,location.href);var p=u.searchParams;var c=p.get('q')||p.get('url')||p.get('uddg')||p.get('target')||p.get('u');if(c&&/^https?:\/\//i.test(c))return c;return u.href;}catch(e){return h;}}
+        var ls=document.querySelectorAll('a[href]');
+        for(var i=0;i<ls.length&&out.length<12;i++){var a=ls[i];var u=real(a.href||'');if(!/^https?:\/\//i.test(u))continue;var host='';try{host=new URL(u).host.toLowerCase();}catch(e){continue;}if(/(^|\.)(google\.[a-z.]+|googleusercontent\.com|gstatic\.com|googleadservices\.com|bing\.com|microsoft\.com|baidu\.com|bdstatic\.com|duckduckgo\.com|yahoo\.com|c\.bing\.net)$/.test(host))continue;var t=(a.innerText||a.textContent||a.title||'').trim().replace(/\s+/g,' ');if(t.length<6||t.length>200)continue;if(seen[u])continue;seen[u]=1;var sn='',p=a.parentElement,d=0;while(p&&d<4){var s2=(p.innerText||'').trim().replace(/\s+/g,' ');if(s2.length>t.length+20){sn=s2;break;}p=p.parentElement;d++;}out.push({t:t,u:u,s:sn.slice(0,300)});}
+        return JSON.stringify(out);})()
         """
     }
 }
