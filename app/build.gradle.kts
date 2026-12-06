@@ -11,12 +11,12 @@ android {
 
     // 签名密钥不再进仓库/写死在脚本：从 env 或 local.properties（CI 由 GitHub Secret 写入）读取。
     // 提供了 keystore 就用它（稳定签名、可覆盖安装）；否则回退 AGP 自动生成的 debug keystore。
-    signingConfigs {
-        val ksFile = System.getenv("KS_FILE") ?: (findProperty("ksFile") as? String)
-        val ksPass = System.getenv("KS_PASS") ?: (findProperty("ksPass") as? String) ?: ""
-        val ksAlias = System.getenv("KS_ALIAS") ?: (findProperty("ksAlias") as? String) ?: "qiyu"
-        val ksKeyPass = System.getenv("KS_KEYPASS") ?: (findProperty("ksKeyPass") as? String) ?: ""
-        if (ksFile != null && java.io.File(ksFile).exists()) {
+    val ksFile = (System.getenv("KS_FILE") ?: findProperty("ksFile") as? String)
+    if (ksFile != null && java.io.File(ksFile).exists()) {
+        val ksPass = System.getenv("KS_PASS") ?: findProperty("ksPass") as? String ?: ""
+        val ksAlias = System.getenv("KS_ALIAS") ?: findProperty("ksAlias") as? String ?: "qiyu"
+        val ksKeyPass = System.getenv("KS_KEYPASS") ?: findProperty("ksKeyPass") as? String ?: ""
+        signingConfigs {
             create("qiyu") {
                 storeFile = java.io.File(ksFile)
                 storePassword = ksPass
