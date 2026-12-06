@@ -87,6 +87,7 @@ fun BrowserScreen(
     onDev: () -> Unit,
     onNavigateToAiChat: () -> Unit,
     onNavigateToContainer: () -> Unit,
+    onSummarize: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tabs by tabsVM.tabs.collectAsStateWithLifecycle()
