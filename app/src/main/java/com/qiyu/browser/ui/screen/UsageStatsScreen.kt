@@ -27,11 +27,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +49,7 @@ import com.qiyu.browser.NovaBrowserApp
 import com.qiyu.browser.data.local.UsageStats
 import com.qiyu.browser.util.AppStrings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Calendar
 import java.util.Locale
@@ -59,11 +62,13 @@ data class Stats(
     val perDay: List<DayPoint>, val byProv: List<PRow>, val byModel: List<PRow>, val rows: List<UsageStats>
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UsageStatsScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val dao = remember { (ctx.applicationContext as NovaBrowserApp).database.usageStatsDao() }
     val now = remember { System.currentTimeMillis() }
+    val scope = rememberCoroutineScope()
     var timeRange by remember { mutableStateOf(1) }   // 0 今天 / 1 近7 / 2 近30 / 3 全部
     var provider by remember { mutableStateOf<String?>(null) }
     var model by remember { mutableStateOf<String?>(null) }
@@ -86,8 +91,10 @@ fun UsageStatsScreen(onBack: () -> Unit) {
             navigationIcon = { IconButton(onBack) { Icon(Icons.Filled.ArrowBack, null) } },
             actions = {
                 IconButton(onClick = {
-                    withContext(Dispatchers.IO) { dao.clear() }
-                    provider = null; model = null; nonce++
+                    scope.launch {
+                        withContext(Dispatchers.IO) { dao.clear() }
+                        provider = null; model = null; nonce++
+                    }
                 }) { Icon(Icons.Filled.Delete, AppStrings.t("us_clear")) }
             }
         )
@@ -106,7 +113,7 @@ fun UsageStatsScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MetricCard(AppStrings.t("us_total"), fmt(stats.total), Modifier.weight(1f))
-                MetricCard(AppStrings.t("us_requests"), stats.cnt.toLocaleString(), Modifier.weight(1f))
+                MetricCard(AppStrings.t("us_requests"), fmtNum(stats.cnt), Modifier.weight(1f))
             }
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -151,6 +158,8 @@ fun UsageStatsScreen(onBack: () -> Unit) {
         }
     }
 }
+
+private fun fmtNum(n: Int): String = java.text.NumberFormat.getIntegerInstance().format(n.toLong())
 
 private fun sinceTsFor(range: Int, now: Long): Long = when (range) {
     0 -> {
@@ -301,8 +310,8 @@ private fun StatCard(row: PRow, totalAll: Long, green: Boolean) {
         Spacer(Modifier.height(4.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                if (green) AppStrings.t("us_reqs").replace("{n}", row.cnt.toLocaleString())
-                else AppStrings.t("us_calls_n").replace("{n}", row.cnt.toLocaleString()),
+                if (green) AppStrings.t("us_reqs").replace("{n}", fmtNum(row.cnt))
+                else AppStrings.t("us_calls_n").replace("{n}", fmtNum(row.cnt)),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
             )
