@@ -40,6 +40,7 @@ fun SettingsScreen(
     viewModel: SettingsViewModel,
     onBack: () -> Unit,
     onNavigateToPasswords: () -> Unit,
+    onNavigateToUsage: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val config by viewModel.config.collectAsStateWithLifecycle()
@@ -60,7 +61,7 @@ fun SettingsScreen(
     var aiModelError by remember { mutableStateOf<String?>(null) }
     var addProviderDialog by remember { mutableStateOf(false) }
     var providerListDialog by remember { mutableStateOf(false) }
-    var statsDialog by remember { mutableStateOf(false) }
+    var statsDialog by remember { mutableStateOf(false) } // deprecated: 用量统计已改为全屏页
     var updateState by remember { mutableStateOf<UpdateCheckState>(UpdateCheckState.Idle) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -508,7 +509,7 @@ SettingRow(
     title = AppStrings.t("ai_stats_title"),
     value = ""
 ) {
-    statsDialog = true
+    onNavigateToUsage()
 }
 
 
@@ -679,9 +680,6 @@ SettingRow(
             onDelete = { viewModel.deleteProvider(it) },
             onClose = { providerListDialog = false }
         )
-    }
-    if (statsDialog) {
-        UsageStatsDialog(onClose = { statsDialog = false })
     }
     if (aiUrlDialog) {
         AlertDialog(

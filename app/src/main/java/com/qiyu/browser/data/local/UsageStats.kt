@@ -48,6 +48,9 @@ interface UsageStatsDao {
     @Query("SELECT * FROM usage_stats ORDER BY ts DESC LIMIT :limit")
     suspend fun recent(limit: Int): List<UsageStats>
 
+    @Query("SELECT * FROM usage_stats WHERE ts >= :since ORDER BY ts DESC")
+    suspend fun sinceTs(since: Long): List<UsageStats>
+
     @Query("DELETE FROM usage_stats")
     suspend fun clear()
 }

@@ -20,6 +20,7 @@ object Destinations {
     const val PASSWORDS = "passwords"
     const val AI_CHAT = "ai_chat"
     const val CONTAINER = "container"
+    const val USAGE_STATS = "usage_stats"
 }
 
 @Composable
@@ -101,8 +102,12 @@ fun BrowserNavHost(
             SettingsScreen(
                 viewModel = settingsVM,
                 onBack = { navController.popBackStack() },
-                onNavigateToPasswords = { navController.navigate(Destinations.PASSWORDS) }
+                onNavigateToPasswords = { navController.navigate(Destinations.PASSWORDS) },
+                onNavigateToUsage = { navController.navigate(Destinations.USAGE_STATS) }
             )
+        }
+        composable(Destinations.USAGE_STATS) {
+            UsageStatsScreen(onBack = { navController.popBackStack() })
         }
         composable(Destinations.DEV) {
             DevScreen(
