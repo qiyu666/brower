@@ -237,22 +237,23 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 val top = hits.firstOrNull()?.url
                 if (top != null) {
                     searcher.read(top) { paras ->
-                        scope.launch { _searching.value = false; send(buildWebPrompt(q, query, hits, paras), image) }
+                        scope.launch { _searching.value = false; send(buildWebPrompt(q, query, hits, paras, searcher.lastDebug), image) }
                     }
                 } else {
-                    scope.launch { _searching.value = false; send(buildWebPrompt(q, query, hits, emptyList()), image) }
+                    scope.launch { _searching.value = false; send(buildWebPrompt(q, query, hits, emptyList(), searcher.lastDebug), image) }
                 }
             }
         }
     }
 
-    private fun buildWebPrompt(q: String, query: String, hits: List<WebSearcher.Hit>, paras: List<String>): String {
+    private fun buildWebPrompt(q: String, query: String, hits: List<WebSearcher.Hit>, paras: List<String>, debug: String): String {
         val sb = StringBuilder()
         sb.append("【系统已联网】\n")
         sb.append("搜索词: ").append(query).append('\n')
         sb.append("搜索结果（引用用 [S#]）：\n")
-        if (hits.isEmpty()) sb.append("（本次搜索未取到结果）\n")
-        hits.forEachIndexed { i, h -> sb.append("[S").append(i + 1).append("] ").append(h.title).append(" <").append(h.url).append(">\n") }
+        if (hits.isEmpty()) { sb.append("（本次搜索未取到结果；诊断: ").append(debug).append("）\n") }
+        hits.forEachIndexed { i, h -> sb.append("[S").append(i + 1).append("] ").append(h.title).append(" <").append(h.url).append(">")
+            .append(if (h.snippet.isNotBlank()) " ｜ " + h.snippet.take(200) else "").append('\n') }
         if (paras.isNotEmpty()) {
             sb.append("网页正文（首条结果页，引用用 [P#]）：\n")
             paras.forEachIndexed { i, pr -> sb.append("[P").append(i + 1).append("] ").append(pr).append('\n') }
