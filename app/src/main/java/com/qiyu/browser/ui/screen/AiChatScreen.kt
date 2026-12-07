@@ -77,6 +77,7 @@ fun AiChatScreen(
     val providers by vm.providers.collectAsStateWithLifecycle()
     val activeProviderId by vm.activeProviderId.collectAsStateWithLifecycle()
     val searching by vm.searching.collectAsStateWithLifecycle()
+    val searchMode by vm.searchMode.collectAsStateWithLifecycle()
     val configured = vm.isConfigured()
     var input by remember { mutableStateOf("") }
     var showList by remember { mutableStateOf(false) }
@@ -232,6 +233,25 @@ fun AiChatScreen(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
+                Row(
+                    modifier = Modifier
+                        .background(
+                            if (searchMode) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                            else MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        .clickable { vm.toggleSearchMode() }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.Search, null, Modifier.size(16.dp),
+                        tint = if (searchMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (searchMode) AppStrings.t("ai_mode_search") else AppStrings.t("ai_mode_chat"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (searchMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                }
+                Spacer(Modifier.width(6.dp))
                 IconButton(onClick = { imagePicker.launch("image/*") }) {
                     Icon(Icons.Default.Add, AppStrings.t("ai_attach_image"),
                         Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))

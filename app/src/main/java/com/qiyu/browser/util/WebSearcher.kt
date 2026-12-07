@@ -23,12 +23,25 @@ class WebSearcher(@Suppress("UNUSED_PARAMETER") context: Context) {
     fun search(query: String, engine: String, limit: Int = 6, onResult: (List<Hit>) -> Unit) {
         Thread {
             val dbg = StringBuilder()
-            var hits = tryBing("cn.bing", "https://cn.bing.com/search?q=", query, limit, dbg)
+            // 1) 用户设置的引擎（buildSearchUrl 构造 URL，通用解析）
+            var hits = engineSearch(query, engine, limit, dbg)
+            // 2) 取不到再兜底：DuckDuckGo html → cn.bing
             if (hits.isEmpty()) { val h = tryDdg(query, limit, dbg); if (h.isNotEmpty()) hits = h }
-            if (hits.isEmpty()) { val h = tryBing("www.bing", "https://www.bing.com/search?q=", query, limit, dbg); if (h.isNotEmpty()) hits = h }
+            if (hits.isEmpty()) { val h = tryBing("cn.bing", "https://cn.bing.com/search?q=", query, limit, dbg); if (h.isNotEmpty()) hits = h }
             lastDebug = dbg.toString()
             main.post { onResult(hits) }
         }.apply { isDaemon = true }.start()
+    }
+
+    /** 用用户选的引擎构造搜索 URL 并抓取解析（引擎 HTML 解析不了会拿到 0，由后续兜底接手）。 */
+    private fun engineSearch(query: String, engine: String, limit: Int, dbg: StringBuilder): List<Hit> {
+        val url = WebUtils.buildSearchUrl(query, engine)
+        return runCatching {
+            val html = httpGet(url)
+            val out = bingParse(html, limit)
+            dbg.append("$engine:${html.length}b/${out.size} ")
+            out
+        }.getOrDefault(emptyList())
     }
 
     fun read(url: String, cap: Int = 8, onResult: (List<String>) -> Unit) {

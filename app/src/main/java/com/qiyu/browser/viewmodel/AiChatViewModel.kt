@@ -59,6 +59,9 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     val error: StateFlow<String?> = _error
     private val _searching = MutableStateFlow(false)
     val searching: StateFlow<Boolean> = _searching
+    private val _searchMode = MutableStateFlow(false)   // 搜索模式：开时才联网搜索；关=纯 AI 对话
+    val searchMode: StateFlow<Boolean> = _searchMode
+    fun toggleSearchMode() { _searchMode.value = !_searchMode.value }
 
     private var job: Job? = null
 
@@ -219,6 +222,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         val q = question.trim()
         if ((q.isEmpty() && image == null) || _streaming.value || _searching.value || !isConfigured()) return
         if (q.length < 6) { send(q, image); return }
+        if (!_searchMode.value) { send(q, image); return }   // 非搜索模式：纯对话不联网
         val p = effectiveProvider() ?: run { send(q, image); return }
         _error.value = null
         _searching.value = true
