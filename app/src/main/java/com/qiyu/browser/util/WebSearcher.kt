@@ -128,7 +128,9 @@ class WebSearcher(@Suppress("UNUSED_PARAMETER") context: Context) {
         try {
             if (conn.responseCode !in 200..299) return ""
             return conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
-        } catch (e: Exception) { "" } finally { conn.disconnect() }
+        } catch (e: Exception) {
+            return ""
+        } finally { conn.disconnect() }
     }
 
     private fun uddg(href: String): String? {
