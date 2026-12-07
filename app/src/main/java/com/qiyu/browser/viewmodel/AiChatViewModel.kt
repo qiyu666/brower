@@ -238,9 +238,9 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
             // 2) 用 AI 给的词搜索
             val engine = settings.config.value.searchEngine
             searcher.search(query, engine, 6) { hits ->
-                val top = hits.firstOrNull()?.url
-                if (top != null) {
-                    searcher.read(top) { paras ->
+                val urls = hits.take(3).map { it.url }.distinct()
+                if (urls.isNotEmpty()) {
+                    searcher.readPages(urls) { paras ->
                         scope.launch { _searching.value = false; send(buildWebPrompt(q, query, hits, paras, searcher.lastDebug), image) }
                     }
                 } else {
@@ -259,7 +259,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         hits.forEachIndexed { i, h -> sb.append("[S").append(i + 1).append("] ").append(h.title).append(" <").append(h.url).append(">")
             .append(if (h.snippet.isNotBlank()) " ｜ " + h.snippet.take(200) else "").append('\n') }
         if (paras.isNotEmpty()) {
-            sb.append("网页正文（首条结果页，引用用 [P#]）：\n")
+            sb.append("网页正文（前 3 条结果页，引用用 [P#]）：\n")
             paras.forEachIndexed { i, pr -> sb.append("[P").append(i + 1).append("] ").append(pr).append('\n') }
         }
         sb.append("【用户问题】").append(q)

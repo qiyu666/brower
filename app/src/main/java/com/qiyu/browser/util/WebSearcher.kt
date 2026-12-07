@@ -51,6 +51,18 @@ class WebSearcher(@Suppress("UNUSED_PARAMETER") context: Context) {
         }.apply { isDaemon = true }.start()
     }
 
+    /** 抓取多页正文（前 N 条结果页）合并返回，避开“第 1 条不相关”。 */
+    fun readPages(urls: List<String>, capPer: Int = 5, onResult: (List<String>) -> Unit) {
+        Thread {
+            val all = ArrayList<String>()
+            for (u in urls) {
+                val paras = runCatching { htmlToParagraphs(httpGet(u), capPer) }.getOrDefault(emptyList())
+                for (p in paras) all.add(p)
+            }
+            main.post { onResult(all.take(capPer * urls.size)) }
+        }.apply { isDaemon = true }.start()
+    }
+
     private fun tryBing(tag: String, baseUrl: String, query: String, limit: Int, dbg: StringBuilder): List<Hit> {
         val r = runCatching {
             val html = httpGet(baseUrl + URLEncoder.encode(query, "UTF-8"))
