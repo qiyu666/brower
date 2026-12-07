@@ -329,7 +329,7 @@ private fun TrendChart(points: List<DayPoint>) {
     val output = Color(0xFFF5A623)
     val grid = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
     Canvas(Modifier.fillMaxWidth().height(150.dp)) {
-        val w = this.width; val h = this.height
+        val w = size.width; val h = size.height
         val padL = 8f; val padR = 8f; val padT = 10f; val padB = 10f
         val plotW = w - padL - padR; val plotH = h - padT - padB
         if (points.size >= 2 && plotW > 0 && plotH > 0) {
@@ -362,7 +362,7 @@ private fun TrendChart(points: List<DayPoint>) {
             }
             drawPath(outPath, output, style = Stroke(2f))
         } else {
-            drawLine(grid, Offset(0f, h / 2f), Offset(w, h / 2f), 1f)
+            drawLine(grid, Offset(0f, h / 2f), Offset(w.toFloat(), h / 2f), 1f)
         }
     }
 }
@@ -393,7 +393,7 @@ private fun CallLog(rows: List<UsageStats>, page: Int, onPage: (Int) -> Unit) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         if (p == 0) AppStrings.t("us_prev") else AppStrings.t("us_prev"),
-                        Modifier.weight(1f).clickable(enabled = p > 0) { onPage(p - 1) }.padding(horizontal = 12.dp, vertical = 4.dp),
+                        Modifier.weight(1f).clickable { if (p > 0) onPage(p - 1) }.padding(horizontal = 12.dp, vertical = 4.dp),
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (p > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
                     )
@@ -401,7 +401,7 @@ private fun CallLog(rows: List<UsageStats>, page: Int, onPage: (Int) -> Unit) {
                         Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
                     Text(
                         AppStrings.t("us_next"),
-                        Modifier.weight(1f).clickable(enabled = p < totalPages - 1) { onPage(p + 1) }.padding(horizontal = 12.dp, vertical = 4.dp),
+                        Modifier.weight(1f).clickable { if (p < totalPages - 1) onPage(p + 1) }.padding(horizontal = 12.dp, vertical = 4.dp),
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (p < totalPages - 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
                     )
