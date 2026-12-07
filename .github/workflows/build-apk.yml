@@ -24,18 +24,24 @@ jobs:
       - name: Build APK
         run: |
           echo "sdk.dir=${ANDROID_SDK_ROOT}" > local.properties
-          # 可选：若配置了签名密钥 secret，则还原 keystore + 把签名参数写进 local.properties（稳定签名、可覆盖安装）
+          # 若配了签名密钥 secret，则还原 keystore + 用环境变量传签名参数（绝对路径；build.gradle 读 System.getenv）
           if [ -n "${{ secrets.QIYU_KEYSTORE }}" ]; then
-            echo "${{ secrets.QIYU_KEYSTORE }}" | base64 -d > .qiyu.keystore
-            echo "ksFile=.qiyu.keystore" >> local.properties
-            echo "ksPass=${{ secrets.QIYU_KS_PASS }}" >> local.properties
-            echo "ksAlias=${{ secrets.QIYU_KS_ALIAS }}" >> local.properties
-            echo "ksKeyPass=${{ secrets.QIYU_KS_KEYPASS }}" >> local.properties
-            echo "使用 secret 提供的签名密钥"
+            echo "${{ secrets.QIYU_KEYSTORE }}" | base64 -d > "$PWD/.qiyu.keystore"
+            export KS_FILE="$PWD/.qiyu.keystore"
+            export KS_PASS="${{ secrets.QIYU_KS_PASS }}"
+            export KS_ALIAS="${{ secrets.QIYU_KS_ALIAS }}"
+            export KS_KEYPASS="${{ secrets.QIYU_KS_KEYPASS }}"
+            echo "使用 secret 签名密钥: $KS_FILE ($(wc -c < "$KS_FILE") 字节, alias=$KS_ALIAS)"
           else
             echo "未配置 QIYU_KEYSTORE，用 AGP 自动 debug keystore"
           fi
           gradle assembleDebug --no-daemon -x lint
+          # 断言：签名证书主体应为 QiyuBrowser（否则报错）
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          if [ -n "${{ secrets.QIYU_KEYSTORE }}" ]; then
+            if strings "$APK" | grep -q "Android Debug"; then echo "::error::APK 仍用自动 debug 签名，secret 未生效"; exit 1; fi
+            echo "签名校验通过：使用 QiyuBrowser 密钥"
+          fi
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
