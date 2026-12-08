@@ -94,9 +94,9 @@ class SettingsRepository(private val context: Context) {
         updateConfig { c -> c.copy(aiBaseUrl = p.baseUrl, aiApiKey = p.apiKey, aiModel = p.model) }
     }
 
-    fun addProvider(name: String, baseUrl: String, apiKey: String, model: String, price: Double = 0.0, currency: String = "$") {
+    fun addProvider(name: String, baseUrl: String, apiKey: String, model: String, price: Double = 0.0, priceOut: Double = 0.0, currency: String = "$") {
         val id = System.currentTimeMillis()
-        upsertProvider(ModelProvider(id, name.ifBlank { "自定义" }, baseUrl, apiKey, model, false, price, currency))
+        upsertProvider(ModelProvider(id, name.ifBlank { "自定义" }, baseUrl, apiKey, model, false, price, priceOut, currency))
         setActiveProvider(id)
     }
 
@@ -111,6 +111,7 @@ class SettingsRepository(private val context: Context) {
                 put("model", p.model)
                 put("builtin", p.builtin)
                 put("price", p.price)
+                put("priceOut", p.priceOut)
                 put("currency", p.currency)
             })
         }
@@ -124,7 +125,7 @@ class SettingsRepository(private val context: Context) {
                 val arr = JSONArray(raw)
                 return (0 until arr.length()).map { i ->
                     val o = arr.getJSONObject(i)
-                    ModelProvider(o.getLong("id"), o.getString("name"), o.optString("baseUrl"), SecretsCrypto.decrypt(o.optString("apiKey")), o.optString("model"), o.optBoolean("builtin"), o.optDouble("price", 0.0), o.optString("currency", "$"))
+                    ModelProvider(id = o.getLong("id"), name = o.getString("name"), baseUrl = o.optString("baseUrl"), apiKey = SecretsCrypto.decrypt(o.optString("apiKey")), model = o.optString("model"), builtin = o.optBoolean("builtin"), price = o.optDouble("price", 0.0), priceOut = o.optDouble("priceOut", 0.0), currency = o.optString("currency", "$"))
                 }
             } catch (e: Exception) {
             }

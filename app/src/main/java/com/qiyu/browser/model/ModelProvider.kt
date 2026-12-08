@@ -8,6 +8,7 @@ data class ModelProvider(
     val apiKey: String,
     val model: String,
     val builtin: Boolean = false,
-    val price: Double = 0.0,       // 每 1M token 的价格（0=不计费，可留空）
+    val price: Double = 0.0,       // 输入(prompt) 每 1M token 价格（0=不计费，可留空）
+    val priceOut: Double = 0.0,    // 输出(completion) 每 1M token 价格（0=不计费，可留空）
     val currency: String = "$"
 )

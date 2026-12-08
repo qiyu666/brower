@@ -670,14 +670,14 @@ SettingRow(
         val editing = providers.find { it.id == editProviderId }
         ProviderEditorDialog(
             existing = if (editing != null) editing else null,
-            onAdd = { n, u, k, m, price, cur ->
-                viewModel.addProvider(n, u, k, m, price, cur)
+            onAdd = { n, u, k, m, price, pOut, cur ->
+                viewModel.addProvider(n, u, k, m, price, pOut, cur)
                 providerListDialog = false
                 editProviderId = null
             },
             onSave = { p ->
                 viewModel.updateProvider(p.id) {
-                    it.copy(name = p.name, baseUrl = p.baseUrl, apiKey = p.apiKey, model = p.model, price = p.price, currency = p.currency)
+                    it.copy(name = p.name, baseUrl = p.baseUrl, apiKey = p.apiKey, model = p.model, price = p.price, priceOut = p.priceOut, currency = p.currency)
                 }
                 providerListDialog = false
                 editProviderId = null
@@ -841,7 +841,7 @@ private fun SettingRow(
 @Composable
 private fun ProviderEditorDialog(
     existing: ModelProvider?,
-    onAdd: (name: String, baseUrl: String, apiKey: String, model: String, price: Double, currency: String) -> Unit,
+    onAdd: (name: String, baseUrl: String, apiKey: String, model: String, price: Double, priceOut: Double, currency: String) -> Unit,
     onSave: (ModelProvider) -> Unit,
     onClose: () -> Unit
 ) {
@@ -851,15 +851,17 @@ private fun ProviderEditorDialog(
     var apiKey by remember { mutableStateOf(existing?.apiKey ?: "") }
     var model by remember { mutableStateOf(existing?.model ?: "") }
     var price by remember { mutableStateOf((existing?.price?.takeIf { it > 0.0 })?.let { "%.2f".format(it) } ?: "") }
+    var priceOut by remember { mutableStateOf((existing?.priceOut?.takeIf { it > 0.0 })?.let { "%.2f".format(it) } ?: "") }
     var currency by remember { mutableStateOf(existing?.currency ?: "$") }
     fun save() {
         val p = price.toDoubleOrNull() ?: 0.0
+        val pOut = priceOut.toDoubleOrNull() ?: 0.0
         val cur = currency.ifBlank { "$" }
         val base = AiClient.normalizeBaseUrl(baseUrl)
         if (id > 0L && existing != null) {
-            onSave(existing.copy(name = name, baseUrl = base, apiKey = apiKey, model = model, price = p, currency = cur))
+            onSave(existing.copy(name = name, baseUrl = base, apiKey = apiKey, model = model, price = p, priceOut = pOut, currency = cur))
         } else if (base.isNotBlank() || model.isNotBlank()) {
-            onAdd(name, base, apiKey, model, p, cur)
+            onAdd(name, base, apiKey, model, p, pOut, cur)
         }
     }
     AlertDialog(
@@ -876,6 +878,8 @@ private fun ProviderEditorDialog(
                 OutlinedTextField(model, { model = it }, label = { Text(AppStrings.t("ai_model")) }, singleLine = true)
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(price, { price = it }, label = { Text(AppStrings.t("ai_price")) }, singleLine = true)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(priceOut, { priceOut = it }, label = { Text(AppStrings.t("ai_price_out")) }, singleLine = true)
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(currency, { currency = it }, label = { Text(AppStrings.t("ai_currency")) }, singleLine = true)
             }
