@@ -668,7 +668,7 @@ SettingRow(
     }
     if (addProviderDialog) {
         AddProviderDialog(
-            onAdd = { n, u, k, m -> viewModel.addProvider(n, u, k, m); addProviderDialog = false },
+            onAdd = { n, u, k, m, price -> viewModel.addProvider(n, u, k, m, price); addProviderDialog = false },
             onClose = { addProviderDialog = false }
         )
     }
@@ -825,11 +825,12 @@ private fun SettingRow(
 }
 
 @Composable
-private fun AddProviderDialog(onAdd: (String, String, String, String) -> Unit, onClose: () -> Unit) {
+private fun AddProviderDialog(onAdd: (String, String, String, String, Double) -> Unit, onClose: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var baseUrl by remember { mutableStateOf("") }
     var apiKey by remember { mutableStateOf("") }
     var model by remember { mutableStateOf("") }
+    var price by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = { onClose() },
         title = { Text(AppStrings.t("ai_add_provider")) },
@@ -842,10 +843,12 @@ private fun AddProviderDialog(onAdd: (String, String, String, String) -> Unit, o
                 OutlinedTextField(apiKey, { apiKey = it }, label = { Text(AppStrings.t("ai_api_key")) }, singleLine = true)
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(model, { model = it }, label = { Text(AppStrings.t("ai_model")) }, singleLine = true)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(price, { price = it }, label = { Text(AppStrings.t("ai_price")) }, singleLine = true)
             }
         },
         confirmButton = {
-            TextButton(onClick = { if (baseUrl.isNotBlank() || model.isNotBlank()) onAdd(name, AiClient.normalizeBaseUrl(baseUrl), apiKey, model) }) {
+            TextButton(onClick = { if (baseUrl.isNotBlank() || model.isNotBlank()) onAdd(name, AiClient.normalizeBaseUrl(baseUrl), apiKey, model, price.toDoubleOrNull() ?: 0.0) }) {
                 Text(AppStrings.t("ai_save"))
             }
         },

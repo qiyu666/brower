@@ -84,6 +84,11 @@ fun UsageStatsScreen(onBack: () -> Unit) {
     val provOptions = remember(allRows) { allRows.map { it.provider }.distinct() }
     val modelOptions = remember(allRows) { allRows.map { it.model }.distinct() }
     val totalAll = stats.byProv.sumOf { it.total }.coerceAtLeast(1L)
+    val priceMap = remember { (ctx.applicationContext as NovaBrowserApp).settingsRepository.providers.value.associate { it.name to it } }
+    val costProvider = priceMap.values.firstOrNull { it.price > 0.0 }
+    val costText = if (costProvider == null) "—" else
+        String.format(Locale.US, "%s%.2f", costProvider.currency,
+            stats.rows.sumOf { r -> ((priceMap[r.provider]?.price) ?: 0.0) * r.totalTokens / 1e6 })
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
@@ -117,8 +122,8 @@ fun UsageStatsScreen(onBack: () -> Unit) {
             }
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MetricCard(AppStrings.t("us_input"), fmt(stats.prompt), Modifier.weight(1f))
-                MetricCard(AppStrings.t("us_output"), fmt(stats.completion), Modifier.weight(1f))
+                MetricCard(AppStrings.t("us_cost"), costText, Modifier.weight(1f))
+                MetricCard(AppStrings.t("us_io"), "↑${fmt(stats.prompt)}  ↓${fmt(stats.completion)}", Modifier.weight(1f))
             }
             Spacer(Modifier.height(18.dp))
             Text(AppStrings.t("us_trend"), style = MaterialTheme.typography.labelLarge)

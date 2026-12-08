@@ -152,14 +152,14 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun send(text: String, image: String? = null) {
+    fun send(text: String, image: String? = null, context: String = "") {
         val t = text.trim()
         if ((t.isEmpty() && image == null) || _streaming.value || !isConfigured()) return
         _error.value = null
         val p = effectiveProvider() ?: return
         _streaming.value = true
         _streamingText.value = ""
-        _streamingReasoning.value = ""
+        _streamingReasoning.value = context   // web 搜索过程先显示在“思考过程”面板
         job = scope.launch {
             val cid = _currentId.value ?: newId().also { _currentId.value = it }
             val isFirst = conv.getMessages(cid).isEmpty()
@@ -174,11 +174,12 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 val last = base.last()
                 base.dropLast(1) + ChatMessage(last.role, last.content, image)
             } else base
-            val reasoningBuilder = StringBuilder()
+            val reqFinal = if (context.isNotBlank()) listOf(ChatMessage("system", context)) + req else req
+            val reasoningBuilder = StringBuilder(context)
             var upTokens = 0; var ucTokens = 0; var utTokens = 0
             try {
                 val full = AiClient.streamChat(
-                    p.baseUrl, p.apiKey, p.model, req,
+                    p.baseUrl, p.apiKey, p.model, reqFinal,
                     onDelta = { d -> _streamingText.value += d },
                     onReasoning = { r ->
                         reasoningBuilder.append(r)
@@ -241,10 +242,10 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 val urls = hits.take(3).map { it.url }.distinct()
                 if (urls.isNotEmpty()) {
                     searcher.readPages(urls) { paras ->
-                        scope.launch { _searching.value = false; send(buildWebPrompt(q, query, hits, paras, searcher.lastDebug), image) }
+                        scope.launch { _searching.value = false; send(q, image, buildWebPrompt(q, query, hits, paras, searcher.lastDebug)) }
                     }
                 } else {
-                    scope.launch { _searching.value = false; send(buildWebPrompt(q, query, hits, emptyList(), searcher.lastDebug), image) }
+                    scope.launch { _searching.value = false; send(q, image, buildWebPrompt(q, query, hits, emptyList(), searcher.lastDebug)) }
                 }
             }
         }
