@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Delete
@@ -321,7 +322,40 @@ fun AiChatScreen(
         )
     }
 
+    if (showAddModel) {
+        AddModelDialog(
+            onAdd = { m -> vm.addModel(activeProviderId, m); showAddModel = false; showPicker = false },
+            onClose = { showAddModel = false }
+        )
+    }
+
     viewImage?.let { ImageViewerDialog(it) { viewImage = null } }
+}
+
+@Composable
+private fun AddModelDialog(onAdd: (String) -> Unit, onClose: () -> Unit) {
+    var model by remember { mutableStateOf("") }
+    Dialog(onDismissRequest = onClose) {
+        Column(
+            Modifier.fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(20.dp))
+                .padding(12.dp)
+        ) {
+            Text(AppStrings.t("ai_add_model"), style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(bottom = 8.dp))
+            OutlinedTextField(model, { model = it },
+                label = { Text(AppStrings.t("ai_model")) },
+                singleLine = true, modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onClose) { Text(AppStrings.t("ai_cancel")) }
+                Spacer(Modifier.width(8.dp))
+                TextButton(onClick = { val m = model.trim(); if (m.isNotEmpty()) onAdd(m) }) {
+                    Text(AppStrings.t("ai_save"))
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -617,9 +651,11 @@ private fun EmptyChatState() {
 private fun ProviderPicker(
     providers: List<ModelProvider>,
     activeId: Long,
+    activeModels: List<ModelProvider>,
     onSwitch: (Long) -> Unit,
     onFetchModels: (ModelProvider) -> Unit,
     onAdd: () -> Unit,
+    onAddModel: () -> Unit,
     onDelete: (Long) -> Unit,
     onClose: () -> Unit
 ) {
@@ -661,11 +697,30 @@ private fun ProviderPicker(
                         }
                     }
                     if (p.id == activeId) {
-                        Row(Modifier.fillMaxWidth().padding(start = 26.dp, bottom = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text(AppStrings.t("ai_model"), style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.weight(1f))
-                            TextButton(onClick = { onFetchModels(p) }) { Text(AppStrings.t("ai_fetch")) }
+                        Column(Modifier.fillMaxWidth().padding(start = 26.dp, bottom = 4.dp)) {
+                            activeModels.forEach { m ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable { onSwitch(m.id) }
+                                        .padding(vertical = 4.dp, start = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (m.id == activeId) {
+                                        Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                    }
+                                    Text(m.model.ifBlank { AppStrings.t("ai_model") },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (m.id == activeId) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = { onFetchModels(p) }) { Text(AppStrings.t("ai_fetch")) }
+                                TextButton(onClick = { onAddModel() }) { Text(AppStrings.t("ai_add_model")) }
+                            }
                         }
                     }
                 }

@@ -55,9 +55,20 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
     fun setMenuOrder(order: List<String>) = repo.setMenuOrder(order)
     fun resetMenuOrder() = repo.resetMenuOrder()
-    fun addProvider(name: String, baseUrl: String, apiKey: String, model: String, price: Double = 0.0, priceOut: Double = 0.0, currency: String = "$") = repo.addProvider(name, baseUrl, apiKey, model, price, priceOut, currency)
+    fun addProvider(name: String, baseUrl: String, apiKey: String, model: String, price: Double = 0.0, priceOut: Double = 0.0, priceCache: Double = 0.0, currency: String = "$") = repo.addProvider(name, baseUrl, apiKey, model, price, priceOut, priceCache, currency)
     /** 按 id 更新任意供应商（含内置），用于补设/修改 价格、币种 等字段。 */
     fun updateProvider(id: Long, transform: (ModelProvider) -> ModelProvider) = repo.updateProvider(id, transform)
+    /** 在指定供应商下新增一个模型条目（多模型/供应商），并设为激活。 */
+    fun addModelToProvider(providerId: Long, model: String) {
+        val id = repo.addModelToProvider(providerId, model)
+        if (id != 0L) repo.setActiveProvider(id)
+    }
+    /** 同供应商（同 baseUrl）下的模型条目。 */
+    fun providerModels(providerId: Long): List<ModelProvider> {
+        val src = repo.providers.value.find { it.id == providerId } ?: return emptyList()
+        if (src.baseUrl.isBlank()) return listOf(src)
+        return repo.providers.value.filter { it.baseUrl == src.baseUrl }
+    }
     fun deleteProvider(id: Long) = repo.deleteProvider(id)
     fun setActiveProvider(id: Long) = repo.setActiveProvider(id)
     fun activateProvider(id: Long) {

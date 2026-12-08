@@ -94,10 +94,18 @@ class SettingsRepository(private val context: Context) {
         updateConfig { c -> c.copy(aiBaseUrl = p.baseUrl, aiApiKey = p.apiKey, aiModel = p.model) }
     }
 
-    fun addProvider(name: String, baseUrl: String, apiKey: String, model: String, price: Double = 0.0, priceOut: Double = 0.0, currency: String = "$") {
+    fun addProvider(name: String, baseUrl: String, apiKey: String, model: String, price: Double = 0.0, priceOut: Double = 0.0, priceCache: Double = 0.0, currency: String = "$") {
         val id = System.currentTimeMillis()
-        upsertProvider(ModelProvider(id, name.ifBlank { "自定义" }, baseUrl, apiKey, model, false, price, priceOut, currency))
+        upsertProvider(ModelProvider(id, name.ifBlank { "自定义" }, baseUrl, apiKey, model, false, price, priceOut, priceCache, currency))
         setActiveProvider(id)
+    }
+
+    /** 基于现有供应商新增一个模型条目（同接口/密钥/名称/币种，价格从零开始，用户再填）。返回新条目 id；未找到源则返回 0。 */
+    fun addModelToProvider(providerId: Long, model: String): Long {
+        val src = _providers.value.find { it.id == providerId } ?: return 0L
+        val id = System.currentTimeMillis()
+        upsertProvider(src.copy(id = id, model = model, builtin = false, price = 0.0, priceOut = 0.0, priceCache = 0.0))
+        return id
     }
 
     private fun saveProviders(list: List<ModelProvider>) {
@@ -112,6 +120,7 @@ class SettingsRepository(private val context: Context) {
                 put("builtin", p.builtin)
                 put("price", p.price)
                 put("priceOut", p.priceOut)
+                put("priceCache", p.priceCache)
                 put("currency", p.currency)
             })
         }
@@ -125,7 +134,7 @@ class SettingsRepository(private val context: Context) {
                 val arr = JSONArray(raw)
                 return (0 until arr.length()).map { i ->
                     val o = arr.getJSONObject(i)
-                    ModelProvider(id = o.getLong("id"), name = o.getString("name"), baseUrl = o.optString("baseUrl"), apiKey = SecretsCrypto.decrypt(o.optString("apiKey")), model = o.optString("model"), builtin = o.optBoolean("builtin"), price = o.optDouble("price", 0.0), priceOut = o.optDouble("priceOut", 0.0), currency = o.optString("currency", "$"))
+                    ModelProvider(id = o.getLong("id"), name = o.getString("name"), baseUrl = o.optString("baseUrl"), apiKey = SecretsCrypto.decrypt(o.optString("apiKey")), model = o.optString("model"), builtin = o.optBoolean("builtin"), price = o.optDouble("price", 0.0), priceOut = o.optDouble("priceOut", 0.0), priceCache = o.optDouble("priceCache", 0.0), currency = o.optString("currency", "$"))
                 }
             } catch (e: Exception) {
             }

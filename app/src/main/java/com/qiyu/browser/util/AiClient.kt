@@ -44,7 +44,7 @@ object AiClient {
         messages: List<ChatMessage>,
         onDelta: (String) -> Unit,
         onReasoning: (String) -> Unit = { },
-        onUsage: (prompt: Int, completion: Int, total: Int) -> Unit = { _, _, _ -> }
+        onUsage: (prompt: Int, completion: Int, total: Int, cached: Int) -> Unit = { _, _, _, _ -> }
     ): String = withContext(Dispatchers.IO) {
         val conn = URL(normalize(baseUrl) + "/chat/completions").openConnection() as HttpURLConnection
         conn.connectTimeout = 20_000
@@ -102,7 +102,10 @@ object AiClient {
                             val p = u.optInt("prompt_tokens", 0)
                             val c = u.optInt("completion_tokens", 0)
                             val t = u.optInt("total_tokens", p + c)
-                            if (t > 0) onUsage(p, c, t)
+                            // 缓存命中 token：OpenAI/DeepSeek 在 prompt_tokens_details.cached_tokens，兼容顶层 cached_tokens
+                            val cachedDetails = u.optJSONObject("prompt_tokens_details")?.optInt("cached_tokens", 0) ?: 0
+                            val cached = maxOf(cachedDetails, u.optInt("cached_tokens", 0), 0)
+                            if (t > 0) onUsage(p, c, t, cached)
                         }
                         val deltaObj = obj.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
                         if (deltaObj != null) {

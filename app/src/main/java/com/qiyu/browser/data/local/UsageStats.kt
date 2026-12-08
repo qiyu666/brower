@@ -16,7 +16,8 @@ data class UsageStats(
     val model: String,
     val promptTokens: Int,
     val completionTokens: Int,
-    val totalTokens: Int
+    val totalTokens: Int,
+    val cachedTokens: Int = 0
 )
 
 /** 聚合行：分组名 + 次数 + token 合计。 */

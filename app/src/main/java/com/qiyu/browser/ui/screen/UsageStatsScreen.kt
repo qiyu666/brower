@@ -85,12 +85,16 @@ fun UsageStatsScreen(onBack: () -> Unit) {
     val modelOptions = remember(allRows) { allRows.map { it.model }.distinct() }
     val totalAll = stats.byProv.sumOf { it.total }.coerceAtLeast(1L)
     val priceMap = remember { (ctx.applicationContext as NovaBrowserApp).settingsRepository.providers.value.associate { it.name to it } }
-    val costProvider = priceMap.values.firstOrNull { it.price > 0.0 || it.priceOut > 0.0 }
+    val costProvider = priceMap.values.firstOrNull { it.price > 0.0 || it.priceOut > 0.0 || it.priceCache > 0.0 }
     val costText = if (costProvider == null) "—" else
         String.format(Locale.US, "%s%.2f", costProvider.currency,
             stats.rows.sumOf { r ->
                 val prov = priceMap[r.provider]
-                (prov?.price ?: 0.0) * r.promptTokens / 1e6 + (prov?.priceOut ?: 0.0) * r.completionTokens / 1e6
+                val pIn = prov?.price ?: 0.0
+                val pOut = prov?.priceOut ?: 0.0
+                val pCache = prov?.priceCache ?: 0.0
+                val cached = r.cachedTokens.coerceIn(0, r.promptTokens)
+                ((r.promptTokens - cached) * pIn + cached * pCache + r.completionTokens * pOut) / 1e6
             })
 
     Column(Modifier.fillMaxSize()) {

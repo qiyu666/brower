@@ -61,6 +61,7 @@ fun SettingsScreen(
     var aiModelError by remember { mutableStateOf<String?>(null) }
     var editProviderId by remember { mutableStateOf<Long?>(null) }
     var providerListDialog by remember { mutableStateOf(false) }
+    var addModelProvId by remember { mutableStateOf<Long?>(null) }
     var statsDialog by remember { mutableStateOf(false) } // deprecated: 用量统计已改为全屏页
     var updateState by remember { mutableStateOf<UpdateCheckState>(UpdateCheckState.Idle) }
     val scope = rememberCoroutineScope()
@@ -670,14 +671,14 @@ SettingRow(
         val editing = providers.find { it.id == editProviderId }
         ProviderEditorDialog(
             existing = if (editing != null) editing else null,
-            onAdd = { n, u, k, m, price, pOut, cur ->
-                viewModel.addProvider(n, u, k, m, price, pOut, cur)
+            onAdd = { n, u, k, m, price, pOut, pCache, cur ->
+                viewModel.addProvider(n, u, k, m, price, pOut, pCache, cur)
                 providerListDialog = false
                 editProviderId = null
             },
             onSave = { p ->
                 viewModel.updateProvider(p.id) {
-                    it.copy(name = p.name, baseUrl = p.baseUrl, apiKey = p.apiKey, model = p.model, price = p.price, priceOut = p.priceOut, currency = p.currency)
+                    it.copy(name = p.name, baseUrl = p.baseUrl, apiKey = p.apiKey, model = p.model, price = p.price, priceOut = p.priceOut, priceCache = p.priceCache, currency = p.currency)
                 }
                 providerListDialog = false
                 editProviderId = null
@@ -691,8 +692,17 @@ SettingRow(
             activeId = activeProviderId,
             onSwitch = { viewModel.activateProvider(it) },
             onEdit = { editProviderId = it; providerListDialog = false },
+            onAddModel = { addModelProvId = it },
             onDelete = { viewModel.deleteProvider(it) },
             onClose = { providerListDialog = false }
+        )
+    }
+    addModelProvId?.let { pid ->
+        val prov = providers.find { it.id == pid }
+        AddModelDialog(
+            title = prov?.name ?: "",
+            onAdd = { m -> viewModel.addModelToProvider(pid, m); addModelProvId = null },
+            onClose = { addModelProvId = null }
         )
     }
     if (aiUrlDialog) {
@@ -841,7 +851,7 @@ private fun SettingRow(
 @Composable
 private fun ProviderEditorDialog(
     existing: ModelProvider?,
-    onAdd: (name: String, baseUrl: String, apiKey: String, model: String, price: Double, priceOut: Double, currency: String) -> Unit,
+    onAdd: (name: String, baseUrl: String, apiKey: String, model: String, price: Double, priceOut: Double, priceCache: Double, currency: String) -> Unit,
     onSave: (ModelProvider) -> Unit,
     onClose: () -> Unit
 ) {
@@ -852,16 +862,18 @@ private fun ProviderEditorDialog(
     var model by remember { mutableStateOf(existing?.model ?: "") }
     var price by remember { mutableStateOf((existing?.price?.takeIf { it > 0.0 })?.let { "%.2f".format(it) } ?: "") }
     var priceOut by remember { mutableStateOf((existing?.priceOut?.takeIf { it > 0.0 })?.let { "%.2f".format(it) } ?: "") }
+    var priceCache by remember { mutableStateOf((existing?.priceCache?.takeIf { it > 0.0 })?.let { "%.2f".format(it) } ?: "") }
     var currency by remember { mutableStateOf(existing?.currency ?: "$") }
     fun save() {
         val p = price.toDoubleOrNull() ?: 0.0
         val pOut = priceOut.toDoubleOrNull() ?: 0.0
+        val pCache = priceCache.toDoubleOrNull() ?: 0.0
         val cur = currency.ifBlank { "$" }
         val base = AiClient.normalizeBaseUrl(baseUrl)
         if (id > 0L && existing != null) {
-            onSave(existing.copy(name = name, baseUrl = base, apiKey = apiKey, model = model, price = p, priceOut = pOut, currency = cur))
+            onSave(existing.copy(name = name, baseUrl = base, apiKey = apiKey, model = model, price = p, priceOut = pOut, priceCache = pCache, currency = cur))
         } else if (base.isNotBlank() || model.isNotBlank()) {
-            onAdd(name, base, apiKey, model, p, pOut, cur)
+            onAdd(name, base, apiKey, model, p, pOut, pCache, cur)
         }
     }
     AlertDialog(
@@ -881,6 +893,8 @@ private fun ProviderEditorDialog(
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(priceOut, { priceOut = it }, label = { Text(AppStrings.t("ai_price_out")) }, singleLine = true)
                 Spacer(Modifier.height(8.dp))
+                OutlinedTextField(priceCache, { priceCache = it }, label = { Text(AppStrings.t("ai_price_cache")) }, singleLine = true)
+                Spacer(Modifier.height(8.dp))
                 OutlinedTextField(currency, { currency = it }, label = { Text(AppStrings.t("ai_currency")) }, singleLine = true)
             }
         },
@@ -899,6 +913,7 @@ private fun ProviderListDialog(
     activeId: Long,
     onSwitch: (Long) -> Unit,
     onEdit: (Long) -> Unit,
+    onAddModel: (Long) -> Unit,
     onDelete: (Long) -> Unit,
     onClose: () -> Unit
 ) {
@@ -925,6 +940,10 @@ private fun ProviderListDialog(
                             Icon(Icons.Filled.Edit, null,
                                 tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                         }
+                        IconButton(onClick = { onAddModel(p.id) }) {
+                            Icon(Icons.Filled.Add, AppStrings.t("ai_add_model"),
+                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                        }
                         if (!p.builtin) {
                             IconButton(onClick = { onDelete(p.id) }) {
                                 Icon(Icons.Filled.Delete, null,
@@ -936,5 +955,28 @@ private fun ProviderListDialog(
             }
         },
         confirmButton = { TextButton(onClick = { onClose() }) { Text(AppStrings.t("ai_close")) } }
+    )
+}
+
+@Composable
+private fun AddModelDialog(title: String, onAdd: (String) -> Unit, onClose: () -> Unit) {
+    var model by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = { onClose() },
+        title = { Text(AppStrings.t("ai_add_model") + " · " + title) },
+        text = {
+            Column {
+                Text(AppStrings.t("ai_model"), style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(model, { model = it }, singleLine = true)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { val m = model.trim(); if (m.isNotEmpty()) onAdd(m) }) {
+                Text(AppStrings.t("ai_save"))
+            }
+        },
+        dismissButton = { TextButton(onClick = { onClose() }) { Text(AppStrings.t("ai_close")) } }
     )
 }

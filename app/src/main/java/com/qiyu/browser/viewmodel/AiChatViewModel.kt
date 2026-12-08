@@ -116,6 +116,19 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         settings.setActiveProvider(id)
     }
 
+    /** 同供应商下的多个模型条目（同 baseUrl）；用于“切换同供应商模型”。 */
+    fun providerModels(providerId: Long): List<ModelProvider> {
+        val src = settings.providers.value.find { it.id == providerId } ?: return emptyList()
+        if (src.baseUrl.isBlank()) return listOf(src)
+        return settings.providers.value.filter { it.baseUrl == src.baseUrl }
+    }
+
+    /** 在指定供应商下新增一个模型条目并切为激活，返回新条目 id。 */
+    fun addModel(providerId: Long, model: String) {
+        val id = settings.addModelToProvider(providerId, model)
+        if (id != 0L) settings.setActiveProvider(id)
+    }
+
     fun deleteProvider(id: Long) {
         settings.deleteProvider(id)
     }
@@ -176,7 +189,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
             } else base
             val reqFinal = if (context.isNotBlank()) listOf(ChatMessage("system", context)) + req else req
             val reasoningBuilder = StringBuilder(context)
-            var upTokens = 0; var ucTokens = 0; var utTokens = 0
+            var upTokens = 0; var ucTokens = 0; var utTokens = 0; var ucCached = 0
             try {
                 val full = AiClient.streamChat(
                     p.baseUrl, p.apiKey, p.model, reqFinal,
@@ -185,14 +198,14 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                         reasoningBuilder.append(r)
                         _streamingReasoning.value = reasoningBuilder.toString()
                     },
-                    onUsage = { pr, co, to -> upTokens = pr; ucTokens = co; utTokens = to }
+                    onUsage = { pr, co, to, ca -> upTokens = pr; ucTokens = co; utTokens = to; ucCached = ca }
                 )
                 val reasoning = reasoningBuilder.toString().ifEmpty { null }
                 if (full.isNotEmpty() || reasoning != null) {
                     conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = full, reasoning = reasoning))
                 }
                 if (utTokens > 0) {
-                    runCatching { usageDao.insert(UsageStats(provider = p.name, model = p.model, promptTokens = upTokens, completionTokens = ucTokens, totalTokens = utTokens)) }
+                    runCatching { usageDao.insert(UsageStats(provider = p.name, model = p.model, promptTokens = upTokens, completionTokens = ucTokens, totalTokens = utTokens, cachedTokens = ucCached)) }
                 }
             } catch (e: CancellationException) {
                 val partial = _streamingText.value
