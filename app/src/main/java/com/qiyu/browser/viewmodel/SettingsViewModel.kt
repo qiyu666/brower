@@ -55,7 +55,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
     fun setMenuOrder(order: List<String>) = repo.setMenuOrder(order)
     fun resetMenuOrder() = repo.resetMenuOrder()
-    fun addProvider(name: String, baseUrl: String, apiKey: String, model: String) = repo.addProvider(name, baseUrl, apiKey, model)
+    fun addProvider(name: String, baseUrl: String, apiKey: String, model: String, price: Double = 0.0, currency: String = "$") = repo.addProvider(name, baseUrl, apiKey, model, price, currency)
     fun deleteProvider(id: Long) = repo.deleteProvider(id)
     fun setActiveProvider(id: Long) = repo.setActiveProvider(id)
     fun activateProvider(id: Long) {
