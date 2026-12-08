@@ -82,6 +82,12 @@ class SettingsRepository(private val context: Context) {
         upsertProvider(transform(p))
     }
 
+    /** 按 id 更新任意供应商（含内置），用于补设/修改 价格、币种 等字段 */
+    fun updateProvider(id: Long, transform: (ModelProvider) -> ModelProvider) {
+        val p = _providers.value.find { it.id == id } ?: return
+        upsertProvider(transform(p))
+    }
+
     /** 让全局 AI 字段（接口地址/密钥/模型）跟随指定供应商，保持设置页与实际使用一致 */
     fun syncGlobalFromProvider(providerId: Long) {
         val p = _providers.value.find { it.id == providerId } ?: return
