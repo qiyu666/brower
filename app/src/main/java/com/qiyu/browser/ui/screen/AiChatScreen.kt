@@ -704,7 +704,7 @@ private fun ProviderPicker(
                             activeModels.forEach { m ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable { onSwitch(m.id) }
-                                        .padding(vertical = 4.dp, start = 8.dp),
+                                        .padding(start = 8.dp, top = 4.dp, bottom = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     if (m.id == activeId) {
