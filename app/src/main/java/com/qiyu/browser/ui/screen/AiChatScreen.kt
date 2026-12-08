@@ -85,6 +85,7 @@ fun AiChatScreen(
     var showPicker by remember { mutableStateOf(false) }
     var modelList by remember { mutableStateOf<List<String>?>(null) }
     var showAddProvider by remember { mutableStateOf(false) }
+    var showAddModel by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     // 从浏览器「一键总结」进来：自动抓当前页 + 发默认总结
@@ -301,9 +302,11 @@ fun AiChatScreen(
         ProviderPicker(
             providers = providers,
             activeId = activeProviderId,
+            activeModels = vm.providerModels(activeProviderId),
             onSwitch = { vm.switchProvider(it) },
             onFetchModels = { prov -> vm.fetchModels(prov, { modelList = it }, { _ -> }) },
             onAdd = { showPicker = false; onNavigateToSettings() },
+            onAddModel = { showAddModel = true },
             onDelete = { vm.deleteProvider(it) },
             onClose = { showPicker = false }
         )
