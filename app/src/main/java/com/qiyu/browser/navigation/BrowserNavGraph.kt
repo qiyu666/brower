@@ -21,6 +21,7 @@ object Destinations {
     const val AI_CHAT = "ai_chat"
     const val CONTAINER = "container"
     const val USAGE_STATS = "usage_stats"
+    const val AI_PROVIDERS = "ai_providers"
 }
 
 @Composable
@@ -103,7 +104,14 @@ fun BrowserNavHost(
                 viewModel = settingsVM,
                 onBack = { navController.popBackStack() },
                 onNavigateToPasswords = { navController.navigate(Destinations.PASSWORDS) },
-                onNavigateToUsage = { navController.navigate(Destinations.USAGE_STATS) }
+                onNavigateToUsage = { navController.navigate(Destinations.USAGE_STATS) },
+                onNavigateToProviders = { navController.navigate(Destinations.AI_PROVIDERS) }
+            )
+        }
+        composable(Destinations.AI_PROVIDERS) {
+            ProviderScreen(
+                viewModel = settingsVM,
+                onBack = { navController.popBackStack() }
             )
         }
         composable(Destinations.USAGE_STATS) {

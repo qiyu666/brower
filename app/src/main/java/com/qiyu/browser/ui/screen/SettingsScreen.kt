@@ -41,6 +41,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onNavigateToPasswords: () -> Unit,
     onNavigateToUsage: () -> Unit,
+    onNavigateToProviders: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val config by viewModel.config.collectAsStateWithLifecycle()
@@ -50,19 +51,6 @@ fun SettingsScreen(
     var engineDialog by remember { mutableStateOf(false) }
     var langDialog by remember { mutableStateOf(false) }
     var downloadDirDialog by remember { mutableStateOf(false) }
-    var aiUrlDialog by remember { mutableStateOf(false) }
-    var aiKeyDialog by remember { mutableStateOf(false) }
-    var aiModelDialog by remember { mutableStateOf(false) }
-    var aiUrlInput by remember { mutableStateOf(config.aiBaseUrl) }
-    var aiKeyInput by remember { mutableStateOf(config.aiApiKey) }
-    var aiCustomModel by remember { mutableStateOf(config.aiModel) }
-    var aiModels by remember { mutableStateOf<List<String>>(emptyList()) }
-    var aiFetching by remember { mutableStateOf(false) }
-    var aiModelError by remember { mutableStateOf<String?>(null) }
-    var editProviderId by remember { mutableStateOf<Long?>(null) }
-    var providerListDialog by remember { mutableStateOf(false) }
-    var addModelProvId by remember { mutableStateOf<Long?>(null) }
-    var statsDialog by remember { mutableStateOf(false) } // deprecated: 用量统计已改为全屏页
     var updateState by remember { mutableStateOf<UpdateCheckState>(UpdateCheckState.Idle) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -115,22 +103,6 @@ fun SettingsScreen(
         }
     }
 
-    fun doFetch(url: String, key: String) {
-    if (url.isBlank()) { aiModelError = AppStrings.t("ai_need_url"); return }
-    aiFetching = true; aiModelError = null
-    scope.launch {
-        try {
-            val list = AiClient.fetchModels(url, key)
-            aiModels = list
-            if (list.isNotEmpty() && config.aiModel.isBlank()) viewModel.setAiModel(list.first())
-        } catch (e: Exception) {
-            val preset = AiClient.presetModels(url)
-            aiModels = preset
-            aiModelError = if (preset.isEmpty()) e.message else AppStrings.t("ai_fetch_note")
-        }
-        aiFetching = false
-    }
-}
     var installPermPending by remember { mutableStateOf(false) }
 
     /** 查安装权限：未声明 REQUEST_INSTALL_PACKAGES 时系统会抛 SecurityException，必须包一层 */
@@ -465,45 +437,10 @@ Spacer(modifier = Modifier.height(16.dp))
 SectionTitle(AppStrings.t("ai_assistant"))
 SettingRow(
     icon = { Icon(Icons.Default.Cloud, "", modifier = Modifier.size(20.dp)) },
-    title = AppStrings.t("ai_base_url"),
-    value = config.aiBaseUrl.ifEmpty { AppStrings.t("ai_unset") }
-) {
-    aiUrlInput = config.aiBaseUrl; aiUrlDialog = true
-}
-SettingRow(
-    icon = { Icon(Icons.Default.Key, "", modifier = Modifier.size(20.dp)) },
-    title = AppStrings.t("ai_api_key"),
-    value = if (config.aiApiKey.isBlank()) AppStrings.t("ai_unset") else "••••"
-) {
-    aiKeyInput = config.aiApiKey; aiKeyDialog = true
-}
-SettingRow(
-    icon = { Icon(Icons.Default.Extension, "", modifier = Modifier.size(20.dp)) },
-    title = AppStrings.t("ai_model"),
-    value = config.aiModel.ifEmpty { AppStrings.t("ai_model_none") }
-) {
-    aiCustomModel = config.aiModel; aiModelDialog = true
-}
-SettingRow(
-    icon = { Icon(Icons.Default.Refresh, "", modifier = Modifier.size(20.dp)) },
-    title = AppStrings.t("ai_fetch"),
-    value = if (aiFetching) AppStrings.t("ai_fetching") else ""
-) {
-    doFetch(config.aiBaseUrl, config.aiApiKey)
-}
-SettingRow(
-    icon = { Icon(Icons.Default.Cloud, "", modifier = Modifier.size(20.dp)) },
-    title = AppStrings.t("ai_model_provider"),
+    title = AppStrings.t("ai_provider_title"),
     value = providers.find { it.id == activeProviderId }?.let { it.name + " · " + it.model } ?: ""
 ) {
-    providerListDialog = true
-}
-SettingRow(
-    icon = { Icon(Icons.Default.Add, "", modifier = Modifier.size(20.dp)) },
-    title = AppStrings.t("ai_add_provider"),
-    value = ""
-) {
-    editProviderId = -1L
+    onNavigateToProviders()
 }
 
 SettingRow(
@@ -667,139 +604,6 @@ SettingRow(
             confirmButton = {}
         )
     }
-    if (editProviderId != null) {
-        val editing = providers.find { it.id == editProviderId }
-        ProviderEditorDialog(
-            existing = if (editing != null) editing else null,
-            onAdd = { n, u, k, m, price, pOut, pCache, cur ->
-                viewModel.addProvider(n, u, k, m, price, pOut, pCache, cur)
-                providerListDialog = false
-                editProviderId = null
-            },
-            onSave = { p ->
-                viewModel.updateProvider(p.id) {
-                    it.copy(name = p.name, baseUrl = p.baseUrl, apiKey = p.apiKey, model = p.model, price = p.price, priceOut = p.priceOut, priceCache = p.priceCache, currency = p.currency)
-                }
-                providerListDialog = false
-                editProviderId = null
-            },
-            onClose = { providerListDialog = false; editProviderId = null }
-        )
-    }
-    if (providerListDialog) {
-        ProviderListDialog(
-            providers = providers,
-            activeId = activeProviderId,
-            onSwitch = { viewModel.activateProvider(it) },
-            onEdit = { editProviderId = it; providerListDialog = false },
-            onAddModel = { addModelProvId = it },
-            onDelete = { viewModel.deleteProvider(it) },
-            onClose = { providerListDialog = false }
-        )
-    }
-    addModelProvId?.let { pid ->
-        val prov = providers.find { it.id == pid }
-        AddModelDialog(
-            title = prov?.name ?: "",
-            onAdd = { m -> viewModel.addModelToProvider(pid, m); addModelProvId = null },
-            onClose = { addModelProvId = null }
-        )
-    }
-    if (aiUrlDialog) {
-        AlertDialog(
-            onDismissRequest = { aiUrlDialog = false },
-            title = { Text(AppStrings.t("ai_base_url")) },
-            text = {
-                Column {
-                    Text(AppStrings.t("ai_url_hint"), style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(value = aiUrlInput, onValueChange = { aiUrlInput = it }, singleLine = true)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val u = AiClient.normalizeBaseUrl(aiUrlInput)
-                    if (u.isNotEmpty()) { viewModel.setAiBaseUrl(u); aiModels = emptyList(); doFetch(u, config.aiApiKey) }
-                    aiUrlDialog = false
-                }) { Text(AppStrings.t("ai_fetch")) }
-            },
-            dismissButton = { TextButton(onClick = { aiUrlDialog = false }) { Text(AppStrings.t("cancel")) } }
-        )
-    }
-
-    if (aiKeyDialog) {
-        AlertDialog(
-            onDismissRequest = { aiKeyDialog = false },
-            title = { Text(AppStrings.t("ai_api_key")) },
-            text = { OutlinedTextField(value = aiKeyInput, onValueChange = { aiKeyInput = it }, singleLine = true) },
-            confirmButton = {
-                TextButton(onClick = { viewModel.setAiApiKey(aiKeyInput.trim()); aiKeyDialog = false }) {
-                    Text(AppStrings.t("save"))
-                }
-            },
-            dismissButton = { TextButton(onClick = { aiKeyDialog = false }) { Text(AppStrings.t("cancel")) } }
-        )
-    }
-
-    if (aiModelDialog) {
-        AlertDialog(
-            onDismissRequest = { aiModelDialog = false },
-            title = { Text(AppStrings.t("ai_model")) },
-            text = {
-                Column(Modifier.fillMaxWidth()) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { doFetch(config.aiBaseUrl, config.aiApiKey) }) {
-                            Text(if (aiFetching) AppStrings.t("ai_fetching") else AppStrings.t("ai_fetch"))
-                        }
-                        if (aiFetching) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    }
-                    if (aiModelError != null) {
-                        Text(aiModelError!!, style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error)
-                    }
-                    if (aiModels.isEmpty() && !aiFetching) {
-                        Text(AppStrings.t("ai_model_empty"), style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-                    }
-                    if (aiModels.isNotEmpty()) {
-                        Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
-                            aiModels.forEach { m ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().clickable {
-                                        viewModel.setAiModel(m); aiModelDialog = false
-                                    }.padding(vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (config.aiModel == m) {
-                                        Icon(Icons.Default.Check, "", tint = MaterialTheme.colorScheme.primary)
-                                        Spacer(Modifier.width(8.dp))
-                                    }
-                                    Text(m, style = MaterialTheme.typography.bodyMedium,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = aiCustomModel,
-                        onValueChange = { aiCustomModel = it },
-                        singleLine = true,
-                        placeholder = { Text(AppStrings.t("ai_custom_model")) }
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val m = aiCustomModel.trim()
-                    if (m.isNotEmpty()) viewModel.setAiModel(m)
-                    aiModelDialog = false
-                }) { Text(AppStrings.t("save")) }
-            }
-        )
-    }
 }
 
 @Composable
@@ -848,135 +652,4 @@ private fun SettingRow(
     }
 }
 
-@Composable
-private fun ProviderEditorDialog(
-    existing: ModelProvider?,
-    onAdd: (name: String, baseUrl: String, apiKey: String, model: String, price: Double, priceOut: Double, priceCache: Double, currency: String) -> Unit,
-    onSave: (ModelProvider) -> Unit,
-    onClose: () -> Unit
-) {
-    val id = existing?.id ?: -1L
-    var name by remember { mutableStateOf(existing?.name ?: "") }
-    var baseUrl by remember { mutableStateOf(existing?.baseUrl ?: "") }
-    var apiKey by remember { mutableStateOf(existing?.apiKey ?: "") }
-    var model by remember { mutableStateOf(existing?.model ?: "") }
-    var price by remember { mutableStateOf((existing?.price?.takeIf { it > 0.0 })?.let { "%.2f".format(it) } ?: "") }
-    var priceOut by remember { mutableStateOf((existing?.priceOut?.takeIf { it > 0.0 })?.let { "%.2f".format(it) } ?: "") }
-    var priceCache by remember { mutableStateOf((existing?.priceCache?.takeIf { it > 0.0 })?.let { "%.2f".format(it) } ?: "") }
-    var currency by remember { mutableStateOf(existing?.currency ?: "$") }
-    fun save() {
-        val p = price.toDoubleOrNull() ?: 0.0
-        val pOut = priceOut.toDoubleOrNull() ?: 0.0
-        val pCache = priceCache.toDoubleOrNull() ?: 0.0
-        val cur = currency.ifBlank { "$" }
-        val base = AiClient.normalizeBaseUrl(baseUrl)
-        if (id > 0L && existing != null) {
-            onSave(existing.copy(name = name, baseUrl = base, apiKey = apiKey, model = model, price = p, priceOut = pOut, priceCache = pCache, currency = cur))
-        } else if (base.isNotBlank() || model.isNotBlank()) {
-            onAdd(name, base, apiKey, model, p, pOut, pCache, cur)
-        }
-    }
-    AlertDialog(
-        onDismissRequest = { onClose() },
-        title = { Text(AppStrings.t("ai_model_provider")) },
-        text = {
-            Column {
-                OutlinedTextField(name, { name = it }, label = { Text(AppStrings.t("ai_provider_name")) }, singleLine = true)
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(baseUrl, { baseUrl = it }, label = { Text(AppStrings.t("ai_base_url")) }, singleLine = true)
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(apiKey, { apiKey = it }, label = { Text(AppStrings.t("ai_api_key")) }, singleLine = true)
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(model, { model = it }, label = { Text(AppStrings.t("ai_model")) }, singleLine = true)
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(price, { price = it }, label = { Text(AppStrings.t("ai_price")) }, singleLine = true)
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(priceOut, { priceOut = it }, label = { Text(AppStrings.t("ai_price_out")) }, singleLine = true)
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(priceCache, { priceCache = it }, label = { Text(AppStrings.t("ai_price_cache")) }, singleLine = true)
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(currency, { currency = it }, label = { Text(AppStrings.t("ai_currency")) }, singleLine = true)
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { save() }) { Text(AppStrings.t("ai_save")) }
-        },
-        dismissButton = {
-            TextButton(onClick = { onClose() }) { Text(AppStrings.t("ai_close")) }
-        }
-    )
-}
 
-@Composable
-private fun ProviderListDialog(
-    providers: List<ModelProvider>,
-    activeId: Long,
-    onSwitch: (Long) -> Unit,
-    onEdit: (Long) -> Unit,
-    onAddModel: (Long) -> Unit,
-    onDelete: (Long) -> Unit,
-    onClose: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = { onClose() },
-        title = { Text(AppStrings.t("ai_model_provider")) },
-        text = {
-            Column {
-                providers.forEach { p ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable { onSwitch(p.id) }.padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(p.name + if (p.id == activeId) " ✓" else "",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = if (p.id == activeId) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurface)
-                            Text(p.model.ifBlank { p.baseUrl }, style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        IconButton(onClick = { onEdit(p.id) }) {
-                            Icon(Icons.Filled.Edit, null,
-                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
-                        }
-                        IconButton(onClick = { onAddModel(p.id) }) {
-                            Icon(Icons.Filled.Add, AppStrings.t("ai_add_model"),
-                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
-                        }
-                        if (!p.builtin) {
-                            IconButton(onClick = { onDelete(p.id) }) {
-                                Icon(Icons.Filled.Delete, null,
-                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = { onClose() }) { Text(AppStrings.t("ai_close")) } }
-    )
-}
-
-@Composable
-private fun AddModelDialog(title: String, onAdd: (String) -> Unit, onClose: () -> Unit) {
-    var model by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = { onClose() },
-        title = { Text(AppStrings.t("ai_add_model") + " · " + title) },
-        text = {
-            Column {
-                Text(AppStrings.t("ai_model"), style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(model, { model = it }, singleLine = true)
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { val m = model.trim(); if (m.isNotEmpty()) onAdd(m) }) {
-                Text(AppStrings.t("ai_save"))
-            }
-        },
-        dismissButton = { TextButton(onClick = { onClose() }) { Text(AppStrings.t("ai_close")) } }
-    )
-}
