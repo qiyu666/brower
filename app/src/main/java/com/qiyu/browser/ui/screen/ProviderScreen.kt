@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -313,7 +314,8 @@ private fun SectionHead(text: String) {
 @Composable
 private fun Avatar(seed: String) {
     val palette = listOf(0xFF3B82F6, 0xFF8B5CF6, 0xFFEF4444, 0xFFF59E0B, 0xFF10B981, 0xFFEC4899, 0xFF06B6D4, 0xFFF97316)
-    val c = Color(palette[if (seed.isEmpty()) 0 else (seed.hashCode().abs() % palette.size)])
+    val idx = if (seed.isEmpty()) 0 else ((seed.hashCode() % palette.size) + palette.size) % palette.size
+    val c = Color(palette[idx])
     Box(Modifier.size(40.dp).background(c, CircleShape), contentAlignment = Alignment.Center) {
         Text((seed.firstOrNull()?.uppercase() ?: "?"), color = Color.White, fontWeight = FontWeight.Bold)
     }
