@@ -1,5 +1,6 @@
 package com.qiyu.browser.ui.screen
 
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.webkit.WebView
@@ -41,6 +42,8 @@ fun ContainerScreen(onBack: () -> Unit) {
     val engine = remember { ContainerEngine(context) }
     val scope = rememberCoroutineScope()
     val main = remember { Handler(Looper.getMainLooper()) }
+    val prefs = remember { context.getSharedPreferences("nova_settings", Context.MODE_PRIVATE) }
+    var showOnboarding by remember { mutableStateOf(!prefs.getBoolean("container_onboarded", false)) }
 
     var downloading by remember { mutableStateOf<String?>(null) }
     var progress by remember { mutableStateOf(0) }
@@ -76,6 +79,12 @@ fun ContainerScreen(onBack: () -> Unit) {
         )
 
         when {
+            showOnboarding -> {
+                ContainerOnboarding(onDone = {
+                    prefs.edit().putBoolean("container_onboarded", true).apply()
+                    showOnboarding = false
+                })
+            }
             ssh != null -> {
                 val s = ssh!!
                 SshTerminalPanel(s, onClose = { s.close(); ssh = null })
@@ -151,6 +160,11 @@ fun ContainerScreen(onBack: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                     )
+                }
+                item {
+                    TextButton(onClick = { showOnboarding = true }) {
+                        Text(AppStrings.t("ob_reconfig"))
+                    }
                 }
                 items(engine.distros) { d ->
                     val ready = engine.isReady(d.id)

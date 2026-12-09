@@ -189,6 +189,10 @@ class ContainerEngine(context: Context) {
         } else {
             "apk add --no-cache openssh-server >/dev/null 2>&1 || apk add --no-cache openssh >/dev/null 2>&1"
         }
+        // 若引导里设置过 SSH 登录密码（drop-in 文件存在）则启用密码登录，否则仅公钥
+        val pwEnabled = File(rootfs, "etc/ssh/sshd_config.d/qiyu_password.conf").exists()
+        val authOpts = if (pwEnabled) "-o \"PermitRootLogin yes\" -o \"PasswordAuthentication yes\""
+            else "-o \"PermitRootLogin prohibit-password\" -o \"PasswordAuthentication no\""
         val script = """
             if ! command -v /usr/sbin/sshd >/dev/null 2>&1; then $install; fi
             mkdir -p /root/.ssh /var/empty /run/sshd /etc/ssh
@@ -198,6 +202,7 @@ class ContainerEngine(context: Context) {
             chmod 700 /root/.ssh; chmod 600 /root/.ssh/authorized_keys
             # 主配置缺失（新版 Debian sshd_config 可能是符号链接/分离，rootfs 里可能没有）就写一份
             [ -f /etc/ssh/sshd_config ] || cat > /etc/ssh/sshd_config <<'SSHCFG'
+Include /etc/ssh/sshd_config.d/*.conf
 Port $port
 ListenAddress 0.0.0.0
 PermitRootLogin prohibit-password
@@ -207,7 +212,7 @@ UsePAM no
 SSHCFG
             ssh-keygen -A 2>/dev/null
             echo "SETUP_OK 启动 sshd（-D -e 前台 + 日志转 stderr）"
-            exec /usr/sbin/sshd -D -e -p $port -o "ListenAddress 0.0.0.0" -o "PermitRootLogin prohibit-password" -o "PubkeyAuthentication yes" -o "PasswordAuthentication no" -o "UsePAM no" -o "HostKey /etc/ssh/ssh_host_ed25519_key" -o "HostKey /etc/ssh/ssh_host_rsa_key" -o "HostKey /etc/ssh/ssh_host_ecdsa_key"
+            exec /usr/sbin/sshd -D -e -p $port -o "ListenAddress 0.0.0.0" $authOpts -o "PubkeyAuthentication yes" -o "UsePAM no" -o "HostKey /etc/ssh/ssh_host_ed25519_key" -o "HostKey /etc/ssh/ssh_host_rsa_key" -o "HostKey /etc/ssh/ssh_host_ecdsa_key"
         """.trimIndent()
         return try {
             ProcessBuilder(
@@ -227,6 +232,46 @@ SSHCFG
             }.start()
         } catch (e: Exception) {
             "!启动 sshd 失败: " + (e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    /**
+     * 设置容器 root 的 SSH 登录密码：chpasswd 写 /etc/shadow + 写 drop-in 启用密码登录。
+     * 在 IO 线程调用（阻塞等待）。rootfs 未就绪返回 false。
+     */
+    fun applySshPassword(id: String, password: String): Boolean {
+        val proot = ensureProot()
+        if (proot.isEmpty()) return false
+        val rootfs = rootfsDir(id)
+        if (!File(rootfs, "bin").exists()) return false
+        val pdir = prootDir().absolutePath
+        val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
+        val script = """
+            echo "root:${'$'}ROOTPW" | chpasswd 2>/dev/null
+            mkdir -p /etc/ssh/sshd_config.d
+            { echo "PasswordAuthentication yes"; echo "PermitRootLogin yes"; } > /etc/ssh/sshd_config.d/qiyu_password.conf
+            chmod 644 /etc/ssh/sshd_config.d/qiyu_password.conf 2>/dev/null
+        """.trimIndent()
+        return try {
+            val p = ProcessBuilder(
+                proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
+                "-b", "/dev", "-b", "/proc", "-b", "/sys",
+                "-w", "/", "--link2symlink",
+                "/bin/sh", "-c", script
+            ).apply {
+                val env = environment()
+                env["LD_LIBRARY_PATH"] = pdir
+                env["PROOT_LOADER"] = "$pdir/loader"
+                env["PROOT_LOADER_32"] = "$pdir/loader32"
+                env["PROOT_TMP_DIR"] = tmpDir.absolutePath
+                env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                env["HOME"] = "/root"
+                env["ROOTPW"] = password
+                redirectErrorStream(true)
+            }.start()
+            p.waitFor() == 0
+        } catch (e: Exception) {
+            false
         }
     }
 
