@@ -188,8 +188,9 @@ fun ContainerOnboarding(onDone: () -> Unit) {
                                 row.forEach { (k, labelKey) ->
                                     FilterChip(
                                         selected = mirror == k,
-                                        onClick = { mirror = k }
-                                    ) { Text(AppStrings.t(labelKey)) }
+                                        onClick = { mirror = k },
+                                        label = { Text(AppStrings.t(labelKey)) }
+                                    )
                                 }
                             }
                         }
