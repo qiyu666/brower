@@ -284,8 +284,8 @@ SSHCFG
     }
 
     /**
-     * 把已解出的 rootfs 的包源（/etc/apk/repositories、/etc/apt/sources.list[.d/*]）改写到所选国内镜像。
-     * 直接改磁盘上的文件（不解 proot）；保留原 codename/路径，只替换官方 host。official=不改动。
+     * 把已解出的 rootfs 的包源（/etc/apk 的 repositories、/etc/apt 的 sources.list 及 .list.d）改写到所选国内镜像。
+     * 直接改磁盘上的文件（不解 proot）；保留原 codename/路径，只替换官方 host。official 不改动。
      */
     fun applyMirror(id: String, mirrorKey: String) {
         val base = mirrorBase(mirrorKey)
