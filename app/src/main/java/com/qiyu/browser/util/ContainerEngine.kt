@@ -275,6 +275,77 @@ SSHCFG
         }
     }
 
+    /** 容器包管理器源→国内镜像基础 URL；key 为 onboarding 里的 mirror（official/aliyun/tsinghua/ustc）。 */
+    fun mirrorBase(key: String): String = when (key) {
+        "aliyun" -> "https://mirrors.aliyun.com"
+        "tsinghua" -> "https://mirrors.tuna.tsinghua.edu.cn"
+        "ustc" -> "https://mirrors.ustc.edu.cn"
+        else -> ""
+    }
+
+    /**
+     * 把已解出的 rootfs 的包源（/etc/apk/repositories、/etc/apt/sources.list[.d/*]）改写到所选国内镜像。
+     * 直接改磁盘上的文件（不解 proot）；保留原 codename/路径，只替换官方 host。official=不改动。
+     */
+    fun applyMirror(id: String, mirrorKey: String) {
+        val base = mirrorBase(mirrorKey)
+        if (base.isEmpty()) return
+        val dir = rootfsDir(id)
+        val official = listOf(
+            "http://dl-cdn.alpinelinux.org", "https://dl-cdn.alpinelinux.org",
+            "http://deb.debian.org", "https://deb.debian.org",
+            "http://security.debian.org", "https://security.debian.org",
+            "http://archive.ubuntu.com", "https://archive.ubuntu.com",
+            "http://security.ubuntu.com", "https://security.ubuntu.com"
+        )
+        fun rw(content: String): String {
+            var c = content
+            for (h in official) c = c.replace(h, base)
+            return c
+        }
+        try {
+            val apk = File(dir, "etc/apk/repositories")
+            if (apk.exists()) apk.writeText(rw(apk.readText()))
+            val apt = File(dir, "etc/apt/sources.list")
+            if (apt.exists()) apt.writeText(rw(apt.readText()))
+            File(dir, "etc/apt/sources.list.d").listFiles()?.forEach { f ->
+                if (f.isFile && f.name.endsWith(".list")) f.writeText(rw(f.readText()))
+            }
+        } catch (e: Exception) {
+        }
+    }
+
+    /** 容器内更新包索引：deb=apt-get update，apk=apk update。best-effort（离线/超时返回 false）。 */
+    fun quickUpdate(id: String): Boolean {
+        val proot = ensureProot()
+        if (proot.isEmpty()) return false
+        val rootfs = rootfsDir(id)
+        if (!File(rootfs, "bin").exists()) return false
+        val pdir = prootDir().absolutePath
+        val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
+        val cmd = if (id == "debian" || id == "ubuntu") "apt-get update -y" else "apk update"
+        return try {
+            val p = ProcessBuilder(
+                proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
+                "-b", "/dev", "-b", "/proc", "-b", "/sys",
+                "-w", "/", "--link2symlink",
+                "/bin/sh", "-c", cmd
+            ).apply {
+                val env = environment()
+                env["LD_LIBRARY_PATH"] = pdir
+                env["PROOT_LOADER"] = "$pdir/loader"
+                env["PROOT_LOADER_32"] = "$pdir/loader32"
+                env["PROOT_TMP_DIR"] = tmpDir.absolutePath
+                env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                env["HOME"] = "/root"
+                redirectErrorStream(true)
+            }.start()
+            p.waitFor() == 0
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     /** 供真 PTY 终端（com.termux TerminalSession）调用：proot 可执行路径 + 参数 + 环境。 */
     fun ptyCommand(id: String): Triple<String, Array<String>, Array<String>> {
         val proot = ensureProot()

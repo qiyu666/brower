@@ -20,11 +20,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -34,7 +34,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -54,8 +53,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 容器功能首次启动引导：三步 —— 选择镜像源（系统）、更新（下载/刷新镜像）、设置 SSH 登录密码。
- * onDone 在完成或跳过时回调（由调用方记住“已引导”）。
+ * 容器功能首次启动引导：
+ *  1) 选系统 + 选包管理器镜像源（官方/阿里云/清华/中科大）
+ *  2) 更新（下载镜像 rootfs + 把包源改到所选国内镜像 + apt/apk update）
+ *  3) 设置 SSH 登录密码
+ * onDone 在完成或跳过时回调（调用方记“已引导”）。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,8 +70,10 @@ fun ContainerOnboarding(onDone: () -> Unit) {
 
     var step by remember { mutableIntStateOf(0) }
     var distro by remember { mutableStateOf<ContainerEngine.DistroInfo?>(null) }
+    var mirror by remember { mutableStateOf("official") }
     var progress by remember { mutableIntStateOf(0) }
-    var downloading by remember { mutableStateOf(false) }
+    var updating by remember { mutableStateOf(false) }
+    var done2 by remember { mutableStateOf(false) }
     var tick by remember { mutableIntStateOf(0) }
     var pw by remember { mutableStateOf("") }
     var pw2 by remember { mutableStateOf("") }
@@ -78,15 +82,22 @@ fun ContainerOnboarding(onDone: () -> Unit) {
 
     val ready = remember(distro, tick) { distro?.let { engine.isReady(it.id) } ?: false }
 
-    fun startDownload() {
+    fun startUpdate() {
         val d = distro ?: return
-        downloading = true
+        updating = true
         progress = 0
+        done2 = false
         msg = null
         scope.launch {
-            val ok = engine.downloadAndExtract(d) { p -> main.post { progress = p } }
-            downloading = false
-            if (ok) tick++ else msg = "!" + AppStrings.t("ob_fail")
+            if (!engine.isReady(d.id)) {
+                val ok = engine.downloadAndExtract(d) { p -> main.post { progress = p } }
+                if (!ok) { updating = false; msg = "!" + AppStrings.t("ob_fail"); return@launch }
+            }
+            withContext(Dispatchers.IO) { engine.applyMirror(d.id, mirror) }
+            withContext(Dispatchers.IO) { engine.quickUpdate(d.id) }
+            updating = false
+            done2 = true
+            tick++
         }
     }
 
@@ -161,6 +172,28 @@ fun ContainerOnboarding(onDone: () -> Unit) {
                             }
                         }
                     }
+
+                    Spacer(Modifier.height(18.dp))
+                    Section(AppStrings.t("ob_mirror"))
+                    val mirrors = listOf(
+                        "official" to "ob_m_official",
+                        "aliyun" to "ob_m_aliyun",
+                        "tsinghua" to "ob_m_tsinghua",
+                        "ustc" to "ob_m_ustc"
+                    )
+                    val mirrorPairs = mirrors.chunked(2)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        mirrorPairs.forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                row.forEach { (k, labelKey) ->
+                                    FilterChip(
+                                        selected = mirror == k,
+                                        onClick = { mirror = k }
+                                    ) { Text(AppStrings.t(labelKey)) }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 1 -> {
@@ -175,37 +208,32 @@ fun ContainerOnboarding(onDone: () -> Unit) {
                         ) {
                             Column(Modifier.padding(14.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(AppStrings.t(d.labelKey), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                                    if (ready) {
-                                        Text(AppStrings.t("ob_ready"), style = MaterialTheme.typography.labelMedium,
+                                    Text(AppStrings.t(d.labelKey) + " · " + AppStrings.t(mirrorLabel(mirror)),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        modifier = Modifier.weight(1f))
+                                    if (done2) {
+                                        Text(AppStrings.t("ob_updated"), style = MaterialTheme.typography.labelMedium,
                                             color = Color(0xFF3BB273))
                                     }
                                 }
                                 Spacer(Modifier.height(10.dp))
-                                if (downloading) {
-                                    LinearProgressIndicator(progress = { progress / 100f }, Modifier.fillMaxWidth())
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(
-                                        AppStrings.t("container_downloading").replace("{p}", progress.toString()),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+                                if (updating) {
+                                    if (progress in 1..99) {
+                                        LinearProgressIndicator(progress = { progress / 100f }, Modifier.fillMaxWidth())
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(AppStrings.t("container_downloading").replace("{p}", progress.toString()),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary)
+                                    } else {
+                                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(AppStrings.t("ob_updating"), style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary)
+                                    }
                                 } else {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        if (ready) {
-                                            TextButton(onClick = { startDownload() }) {
-                                                Icon(Icons.Default.Delete, null, Modifier.size(16.dp))
-                                                Text(AppStrings.t("ob_redownload"))
-                                            }
-                                        } else {
-                                            TextButton(onClick = { startDownload() }) {
-                                                Icon(Icons.Default.Cloud, null, Modifier.size(16.dp))
-                                                Text(AppStrings.t("ob_download"))
-                                            }
-                                        }
-                                        if (!ready) {
-                                            TextButton(onClick = { startDownload() }) { Text(AppStrings.t("ob_redownload")) }
-                                        }
+                                    TextButton(onClick = { startUpdate() }) {
+                                        Icon(Icons.Default.Cloud, null, Modifier.size(16.dp))
+                                        Text(AppStrings.t(if (done2) "ob_redownload" else "ob_update"))
                                     }
                                 }
                             }
@@ -250,7 +278,7 @@ fun ContainerOnboarding(onDone: () -> Unit) {
                     0 -> TextButton(onClick = { if (distro != null) step++ }, enabled = distro != null) {
                         Text(AppStrings.t("ob_next"))
                     }
-                    1 -> TextButton(onClick = { if (ready) step++ }, enabled = ready) {
+                    1 -> TextButton(onClick = { if (done2) step++ }, enabled = done2) {
                         Text(AppStrings.t("ob_next"))
                     }
                     else -> TextButton(onClick = { applyPw() }, enabled = !busy) {
@@ -261,6 +289,14 @@ fun ContainerOnboarding(onDone: () -> Unit) {
             }
         }
     }
+}
+
+/** 镜像选项 key → i18n 文案 labelKey。 */
+private fun mirrorLabel(key: String): String = when (key) {
+    "aliyun" -> "ob_m_aliyun"
+    "tsinghua" -> "ob_m_tsinghua"
+    "ustc" -> "ob_m_ustc"
+    else -> "ob_m_official"
 }
 
 @Composable
