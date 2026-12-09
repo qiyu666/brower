@@ -157,6 +157,11 @@ private fun ProviderDetailView(
     var price by remember(pid) { mutableStateOf((existing?.price?.takeIf { it > 0.0 })?.let { "%.2f".format(it) } ?: "") }
     var priceOut by remember(pid) { mutableStateOf((existing?.priceOut?.takeIf { it > 0.0 })?.let { "%.2f".format(it) } ?: "") }
     var priceCache by remember(pid) { mutableStateOf((existing?.priceCache?.takeIf { it > 0.0 })?.let { "%.2f".format(it) } ?: "") }
+    var priceHigh by remember(pid) { mutableStateOf((existing?.priceHigh?.takeIf { it > 0.0 })?.let { "%.2f".format(it) } ?: "") }
+    var priceOutHigh by remember(pid) { mutableStateOf((existing?.priceOutHigh?.takeIf { it > 0.0 })?.let { "%.2f".format(it) } ?: "") }
+    var priceCacheHigh by remember(pid) { mutableStateOf((existing?.priceCacheHigh?.takeIf { it > 0.0 })?.let { "%.2f".format(it) } ?: "") }
+    var highPeakHour by remember(pid) { mutableStateOf(existing?.highPeakHour?.takeIf { it >= 0 }?.toString() ?: "") }
+    var lowPeakHour by remember(pid) { mutableStateOf(existing?.lowPeakHour?.takeIf { it >= 0 }?.toString() ?: "") }
     var currency by remember(pid) { mutableStateOf(existing?.currency ?: "$") }
     var showKey by remember { mutableStateOf(false) }
     var remoteModels by remember { mutableStateOf<List<String>?>(null) }
@@ -166,6 +171,11 @@ private fun ProviderDetailView(
     val pIn = price.toDoubleOrNull() ?: 0.0
     val pOut = priceOut.toDoubleOrNull() ?: 0.0
     val pCache = priceCache.toDoubleOrNull() ?: 0.0
+    val pHigh = priceHigh.toDoubleOrNull() ?: 0.0
+    val pOutHigh = priceOutHigh.toDoubleOrNull() ?: 0.0
+    val pCacheHigh = priceCacheHigh.toDoubleOrNull() ?: 0.0
+    val highHour = highPeakHour.trim().toIntOrNull() ?: -1
+    val lowHour = lowPeakHour.trim().toIntOrNull() ?: -1
     val provModels = if (pid > 0L) viewModel.providerModels(pid) else emptyList()
 
     fun save() {
@@ -173,11 +183,11 @@ private fun ProviderDetailView(
         if (pid > 0L && existing != null) {
             viewModel.updateProvider(pid) {
                 it.copy(name = name.ifBlank { it.name }, baseUrl = base, apiKey = key,
-                    price = pIn, priceOut = pOut, priceCache = pCache, currency = currency.ifBlank { "$" })
+                    price = pIn, priceOut = pOut, priceCache = pCache, priceHigh = pHigh, priceOutHigh = pOutHigh, priceCacheHigh = pCacheHigh, highPeakHour = highHour, lowPeakHour = lowHour, currency = currency.ifBlank { "$" })
             }
         } else {
             viewModel.addProvider(name, base, key,
-                model = "", price = pIn, priceOut = pOut, priceCache = pCache, currency = currency.ifBlank { "$" })
+                model = "", price = pIn, priceOut = pOut, priceCache = pCache, priceHigh = pHigh, priceOutHigh = pOutHigh, priceCacheHigh = pCacheHigh, highPeakHour = highHour, lowPeakHour = lowHour, currency = currency.ifBlank { "$" })
         }
         onBackTo()
     }
@@ -216,6 +226,21 @@ private fun ProviderDetailView(
             modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(priceCache, { priceCache = it }, label = { Text(AppStrings.t("ai_price_cache")) }, singleLine = true,
+            modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(priceHigh, { priceHigh = it }, label = { Text(AppStrings.t("ai_price_high")) }, singleLine = true,
+            modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(priceOutHigh, { priceOutHigh = it }, label = { Text(AppStrings.t("ai_price_out_high")) }, singleLine = true,
+            modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(priceCacheHigh, { priceCacheHigh = it }, label = { Text(AppStrings.t("ai_price_cache_high")) }, singleLine = true,
+            modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(highPeakHour, { highPeakHour = it }, label = { Text(AppStrings.t("ai_peak_high")) }, singleLine = true,
+            modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(lowPeakHour, { lowPeakHour = it }, label = { Text(AppStrings.t("ai_peak_low")) }, singleLine = true,
             modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(currency, { currency = it }, label = { Text(AppStrings.t("ai_currency")) }, singleLine = true,

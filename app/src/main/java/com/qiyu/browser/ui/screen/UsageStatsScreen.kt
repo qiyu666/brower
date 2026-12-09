@@ -84,18 +84,21 @@ fun UsageStatsScreen(onBack: () -> Unit) {
     val provOptions = remember(allRows) { allRows.map { it.provider }.distinct() }
     val modelOptions = remember(allRows) { allRows.map { it.model }.distinct() }
     val totalAll = stats.byProv.sumOf { it.total }.coerceAtLeast(1L)
-    val priceMap = remember { (ctx.applicationContext as NovaBrowserApp).settingsRepository.providers.value.associate { it.name to it } }
-    val costProvider = priceMap.values.firstOrNull { it.price > 0.0 || it.priceOut > 0.0 || it.priceCache > 0.0 }
-    val costText = if (costProvider == null) "—" else
-        String.format(Locale.US, "%s%.2f", costProvider.currency,
-            stats.rows.sumOf { r ->
-                val prov = priceMap[r.provider]
-                val pIn = prov?.price ?: 0.0
-                val pOut = prov?.priceOut ?: 0.0
-                val pCache = prov?.priceCache ?: 0.0
-                val cached = r.cachedTokens.coerceIn(0, r.promptTokens)
-                ((r.promptTokens - cached) * pIn + cached * pCache + r.completionTokens * pOut) / 1e6
-            })
+    val allProviders = remember { (ctx.applicationContext as NovaBrowserApp).settingsRepository.providers.value }
+    val curCost = HashMap<String, Double>()
+    stats.rows.forEach { r ->
+        val p = allProviders.find { it.name == r.provider && it.model == r.model }
+        val cur = p?.currency ?: "\u0024"
+        val hi = p?.let { inHighPeak(hourOf(r.ts), it.highPeakHour, it.lowPeakHour) } ?: false
+        val pIn = if (hi && (p?.priceHigh ?: 0.0) > 0.0) p?.priceHigh ?: 0.0 else (p?.price ?: 0.0)
+        val pOut = if (hi && (p?.priceOutHigh ?: 0.0) > 0.0) p?.priceOutHigh ?: 0.0 else (p?.priceOut ?: 0.0)
+        val pCache = if (hi && (p?.priceCacheHigh ?: 0.0) > 0.0) p?.priceCacheHigh ?: 0.0 else (p?.priceCache ?: 0.0)
+        val cached = r.cachedTokens.coerceIn(0, r.promptTokens)
+        val c = ((r.promptTokens - cached) * pIn + cached * pCache + r.completionTokens * pOut) / 1e6
+        curCost[cur] = (curCost[cur] ?: 0.0) + c
+    }
+    val costText = if (curCost.isEmpty() || curCost.values.all { it == 0.0 }) "—" else
+        curCost.map { (k, v) -> String.format(Locale.US, "%s%.2f", k, v) }.joinToString("  ")
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
@@ -172,6 +175,14 @@ fun UsageStatsScreen(onBack: () -> Unit) {
 }
 
 private fun fmtNum(n: Int): String = java.text.NumberFormat.getIntegerInstance().format(n.toLong())
+
+private fun hourOf(ts: Long): Int = Calendar.getInstance().apply { timeInMillis = ts }.get(Calendar.HOUR_OF_DAY)
+
+/** 该小时是否处于「高峰」：高高峰起时 hi 与空闲起时 lo（均 0-23）切分 24h；hi<lo 为 [hi,lo)，否则跨午夜 [hi,24)+[0,lo)。 */
+private fun inHighPeak(h: Int, hi: Int, lo: Int): Boolean {
+    if (hi !in 0..23 || lo !in 0..23 || hi == lo) return false
+    return if (hi < lo) h in hi until lo else (h >= hi || h < lo)
+}
 
 private fun sinceTsFor(range: Int, now: Long): Long = when (range) {
     0 -> {

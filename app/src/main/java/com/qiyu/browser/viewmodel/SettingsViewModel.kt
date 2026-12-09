@@ -55,7 +55,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
     fun setMenuOrder(order: List<String>) = repo.setMenuOrder(order)
     fun resetMenuOrder() = repo.resetMenuOrder()
-    fun addProvider(name: String, baseUrl: String, apiKey: String, model: String, price: Double = 0.0, priceOut: Double = 0.0, priceCache: Double = 0.0, currency: String = "$") = repo.addProvider(name, baseUrl, apiKey, model, price, priceOut, priceCache, currency)
+    fun addProvider(name: String, baseUrl: String, apiKey: String, model: String, price: Double = 0.0, priceOut: Double = 0.0, priceCache: Double = 0.0, priceHigh: Double = 0.0, priceOutHigh: Double = 0.0, priceCacheHigh: Double = 0.0, highPeakHour: Int = -1, lowPeakHour: Int = -1, currency: String = "$") = repo.addProvider(name, baseUrl, apiKey, model, price, priceOut, priceCache, priceHigh, priceOutHigh, priceCacheHigh, highPeakHour, lowPeakHour, currency)
     /** 按 id 更新任意供应商（含内置），用于补设/修改 价格、币种 等字段。 */
     fun updateProvider(id: Long, transform: (ModelProvider) -> ModelProvider) = repo.updateProvider(id, transform)
     /** 在指定供应商下新增一个模型条目（多模型/供应商），并设为激活。 */

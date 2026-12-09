@@ -11,5 +11,10 @@ data class ModelProvider(
     val price: Double = 0.0,       // 输入(prompt) 每 1M token 价格（0=不计费，可留空）
     val priceOut: Double = 0.0,    // 输出(completion) 每 1M token 价格（0=不计费，可留空）
     val priceCache: Double = 0.0,  // 输入缓存命中 每 1M token 价格（0=不计费，可留空）
+    val priceHigh: Double = 0.0,        // 高峰期 输入价（0=不计高峰，可留空）
+    val priceOutHigh: Double = 0.0,     // 高峰期 输出价
+    val priceCacheHigh: Double = 0.0,   // 高峰期 缓存命中价
+    val highPeakHour: Int = -1,         // 高峰起时（0-23，本地时）；<0 表示不计高峰
+    val lowPeakHour: Int = -1,          // 空闲起时（0-23，本地时）；<0 表示不计
     val currency: String = "$"
 )

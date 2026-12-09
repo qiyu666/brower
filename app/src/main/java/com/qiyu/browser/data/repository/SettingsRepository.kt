@@ -94,17 +94,21 @@ class SettingsRepository(private val context: Context) {
         updateConfig { c -> c.copy(aiBaseUrl = p.baseUrl, aiApiKey = p.apiKey, aiModel = p.model) }
     }
 
-    fun addProvider(name: String, baseUrl: String, apiKey: String, model: String, price: Double = 0.0, priceOut: Double = 0.0, priceCache: Double = 0.0, currency: String = "$") {
+    fun addProvider(name: String, baseUrl: String, apiKey: String, model: String, price: Double = 0.0, priceOut: Double = 0.0, priceCache: Double = 0.0, priceHigh: Double = 0.0, priceOutHigh: Double = 0.0, priceCacheHigh: Double = 0.0, highPeakHour: Int = -1, lowPeakHour: Int = -1, currency: String = "$") {
         val id = System.currentTimeMillis()
-        upsertProvider(ModelProvider(id, name.ifBlank { "自定义" }, baseUrl, apiKey, model, false, price, priceOut, priceCache, currency))
+        upsertProvider(ModelProvider(id, name.ifBlank { "自定义" }, baseUrl, apiKey, model, false, price, priceOut, priceCache, priceHigh, priceOutHigh, priceCacheHigh, highPeakHour, lowPeakHour, currency))
         setActiveProvider(id)
     }
 
     /** 基于现有供应商新增一个模型条目（同接口/密钥/名称/币种，价格从零开始，用户再填）。返回新条目 id；未找到源则返回 0。 */
     fun addModelToProvider(providerId: Long, model: String): Long {
         val src = _providers.value.find { it.id == providerId } ?: return 0L
+        val m = model.trim()
+        // 同供应商（同 baseUrl）下同模型已存在则复用，避免重复添加
+        val dup = if (m.isNotEmpty()) _providers.value.find { it.baseUrl == src.baseUrl && it.model == m } else null
+        if (dup != null) return dup.id
         val id = System.currentTimeMillis()
-        upsertProvider(src.copy(id = id, model = model, builtin = false, price = 0.0, priceOut = 0.0, priceCache = 0.0))
+        upsertProvider(src.copy(id = id, model = m, builtin = false, price = 0.0, priceOut = 0.0, priceCache = 0.0, priceHigh = 0.0, priceOutHigh = 0.0, priceCacheHigh = 0.0, highPeakHour = -1, lowPeakHour = -1))
         return id
     }
 
@@ -121,6 +125,11 @@ class SettingsRepository(private val context: Context) {
                 put("price", p.price)
                 put("priceOut", p.priceOut)
                 put("priceCache", p.priceCache)
+                put("priceHigh", p.priceHigh)
+                put("priceOutHigh", p.priceOutHigh)
+                put("priceCacheHigh", p.priceCacheHigh)
+                put("highPeakHour", p.highPeakHour)
+                put("lowPeakHour", p.lowPeakHour)
                 put("currency", p.currency)
             })
         }
@@ -134,7 +143,7 @@ class SettingsRepository(private val context: Context) {
                 val arr = JSONArray(raw)
                 return (0 until arr.length()).map { i ->
                     val o = arr.getJSONObject(i)
-                    ModelProvider(id = o.getLong("id"), name = o.getString("name"), baseUrl = o.optString("baseUrl"), apiKey = SecretsCrypto.decrypt(o.optString("apiKey")), model = o.optString("model"), builtin = o.optBoolean("builtin"), price = o.optDouble("price", 0.0), priceOut = o.optDouble("priceOut", 0.0), priceCache = o.optDouble("priceCache", 0.0), currency = o.optString("currency", "$"))
+                    ModelProvider(id = o.getLong("id"), name = o.getString("name"), baseUrl = o.optString("baseUrl"), apiKey = SecretsCrypto.decrypt(o.optString("apiKey")), model = o.optString("model"), builtin = o.optBoolean("builtin"), price = o.optDouble("price", 0.0), priceOut = o.optDouble("priceOut", 0.0), priceCache = o.optDouble("priceCache", 0.0), priceHigh = o.optDouble("priceHigh", 0.0), priceOutHigh = o.optDouble("priceOutHigh", 0.0), priceCacheHigh = o.optDouble("priceCacheHigh", 0.0), highPeakHour = o.optInt("highPeakHour", -1), lowPeakHour = o.optInt("lowPeakHour", -1), currency = o.optString("currency", "$"))
                 }
             } catch (e: Exception) {
             }
