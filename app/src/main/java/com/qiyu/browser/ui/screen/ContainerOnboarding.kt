@@ -30,7 +30,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -225,7 +224,6 @@ fun ContainerOnboarding(onDone: () -> Unit) {
                         label = { Text(AppStrings.t("ob_pw")) },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
-                        colors = OutlinedTextFieldDefaults.colors(containerColor = Color.Transparent),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(8.dp))
@@ -234,7 +232,6 @@ fun ContainerOnboarding(onDone: () -> Unit) {
                         label = { Text(AppStrings.t("ob_pw_confirm")) },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
-                        colors = OutlinedTextFieldDefaults.colors(containerColor = Color.Transparent),
                         modifier = Modifier.fillMaxWidth()
                     )
                     if (msg != null) Spacer(Modifier.height(6.dp))
