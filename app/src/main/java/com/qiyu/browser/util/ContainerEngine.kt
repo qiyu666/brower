@@ -350,11 +350,11 @@ SSHCFG
         if (!File(rootfs, "bin").exists()) return false
         val pdir = prootDir().absolutePath
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
-        // 更新包索引 + 装 ca-certificates（补全 CA 证书，让容器里 HTTPS 也能验证）；best-effort
+        // 更新包索引 + 装 ca-certificates/openssh-server（CA 让 https 可验证；openssh 让 sshd 就绪，避免“进入”首次装包慢）；best-effort
         val cmd = if (id == "debian" || id == "ubuntu")
-            "apt-get update -y; DEBIAN_FRONTEND=noninteractive apt-get install -y -o Acquire::http::Pipeline-Depth=0 -o Acquire::PDiffs=false ca-certificates"
+            "apt-get update -y; DEBIAN_FRONTEND=noninteractive apt-get install -y -o Acquire::http::Pipeline-Depth=0 -o Acquire::PDiffs=false ca-certificates openssh-server"
         else
-            "apk update; apk add --no-cache ca-certificates"
+            "apk update; apk add --no-cache ca-certificates openssh"
         return try {
             val p = ProcessBuilder(
                 proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
