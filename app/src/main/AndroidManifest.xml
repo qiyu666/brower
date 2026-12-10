@@ -26,6 +26,7 @@
             android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.NovaBrowser">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
