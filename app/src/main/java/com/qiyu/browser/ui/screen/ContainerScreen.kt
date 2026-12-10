@@ -186,13 +186,14 @@ fun ContainerScreen(onBack: () -> Unit) {
                             }
                         },
                         onEnter = {
+                            ssh?.close(); ssh = null
+                            pty?.finish(); pty = null
                             active = d
-                            ssh?.close()
-                            ssh = null
-                            sshBusy = true
-                            val s = SshContainer(context, engine)
-                            ssh = s
-                            s.connect(d.id)
+                            val pt = PtyTerminal(context, d)
+                            // 真 PTY：直接 proot /bin/sh（不依赖 sshd/openssh），比 SSH 路径可靠（无装包/启动时序/进程被杀问题）
+                            pt.onShellFinished = { pty = null; active = null }
+                            pty = pt
+                            seq++
                         },
                         onClear = {
                             engine.deleteContainer(d.id)
