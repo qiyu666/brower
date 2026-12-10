@@ -8,7 +8,6 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusRequester
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -26,7 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.text.TextAlign
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -107,8 +106,7 @@ fun ContainerScreen(onBack: () -> Unit) {
                             .fillMaxWidth()
                             .clickable {
                                 fieldFocus.requestFocus()
-                                val f = context.currentFocus
-                                if (f != null) im.showSoftInput(f, 0) else im.toggleSoftInput(0, 0)
+                                im.toggleSoftInput(0, 0)
                             },
                         update = { _ -> }
                     )
@@ -296,7 +294,6 @@ private fun ExtraRow(keys: List<Pair<String, String>>, onKey: (String) -> Unit) 
                 color = Color(0xFF9FA8DA),
                 fontSize = 13.sp,
                 fontFamily = FontFamily.Monospace,
-                textAlign = TextAlign.Center,
                 modifier = Modifier.weight(1f).clickable { onKey(code) }.padding(vertical = 6.dp)
             )
         }
