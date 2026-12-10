@@ -275,11 +275,11 @@ SSHCFG
         }
     }
 
-    /** 容器包管理器源→国内镜像基础 URL；key 为 onboarding 里的 mirror（official/aliyun/tsinghua/ustc）。 */
+    /** 容器包管理器源→国内镜像基础 URL（用 http，避免 proot 里无 CA 证书导致 apt/apk HTTPS 验证失败）；key 为 onboarding 里的 mirror。 */
     fun mirrorBase(key: String): String = when (key) {
-        "aliyun" -> "https://mirrors.aliyun.com"
-        "tsinghua" -> "https://mirrors.tuna.tsinghua.edu.cn"
-        "ustc" -> "https://mirrors.ustc.edu.cn"
+        "aliyun" -> "http://mirrors.aliyun.com"
+        "tsinghua" -> "http://mirrors.tuna.tsinghua.edu.cn"
+        "ustc" -> "http://mirrors.ustc.edu.cn"
         else -> ""
     }
 
@@ -296,7 +296,10 @@ SSHCFG
             "http://deb.debian.org", "https://deb.debian.org",
             "http://security.debian.org", "https://security.debian.org",
             "http://archive.ubuntu.com", "https://archive.ubuntu.com",
-            "http://security.ubuntu.com", "https://security.ubuntu.com"
+            "http://security.ubuntu.com", "https://security.ubuntu.com",
+            "http://mirrors.aliyun.com", "https://mirrors.aliyun.com",
+            "http://mirrors.tuna.tsinghua.edu.cn", "https://mirrors.tuna.tsinghua.edu.cn",
+            "http://mirrors.ustc.edu.cn", "https://mirrors.ustc.edu.cn"
         )
         fun rw(content: String): String {
             var c = content
@@ -323,7 +326,11 @@ SSHCFG
         if (!File(rootfs, "bin").exists()) return false
         val pdir = prootDir().absolutePath
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
-        val cmd = if (id == "debian" || id == "ubuntu") "apt-get update -y" else "apk update"
+        // 更新包索引 + 装 ca-certificates（补全 CA 证书，让容器里 HTTPS 也能验证）；best-effort
+        val cmd = if (id == "debian" || id == "ubuntu")
+            "apt-get update -y; DEBIAN_FRONTEND=noninteractive apt-get install -y -o Acquire::http::Pipeline-Depth=0 -o Acquire::PDiffs=false ca-certificates"
+        else
+            "apk update; apk add --no-cache ca-certificates"
         return try {
             val p = ProcessBuilder(
                 proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
