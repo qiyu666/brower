@@ -50,6 +50,7 @@ fun ContainerScreen(onBack: () -> Unit) {
     var showOnboarding by remember { mutableStateOf(!prefs.getBoolean("container_onboarded", false)) }
     val im = remember { context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager }
     val fieldFocus = remember { FocusRequester() }
+    var input by remember { mutableStateOf("") }
 
     var downloading by remember { mutableStateOf<String?>(null) }
     var progress by remember { mutableStateOf(0) }
@@ -113,12 +114,12 @@ fun ContainerScreen(onBack: () -> Unit) {
                 }
                 // 隐藏输入目标：软键盘焦点落点；敲入即逐字符喂进 PTY，回车执行
                 TextField(
-                    "",
-                    { nt -> if (nt.isNotEmpty()) p.send(nt) },
+                    input,
+                    { input = it },
                     modifier = Modifier.fillMaxWidth().height(1.dp).imePadding().focusRequester(fieldFocus),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { p.send("\n") }),
+                    keyboardActions = KeyboardActions(onSend = { input = ""; p.send("\n") }),
                     colors = TextFieldDefaults.colors(
                         cursorColor = Color.Transparent,
                         focusedContainerColor = Color.Transparent,
@@ -129,6 +130,10 @@ fun ContainerScreen(onBack: () -> Unit) {
                         unfocusedTextColor = Color.Transparent
                     )
                 )
+                // 逐字符喂进 PTY（真实状态累积后发出并清空，避免“固定空值”导致连续同字符丢失）
+                LaunchedEffect(input) {
+                    if (input.isNotEmpty()) { p.send(input); input = "" }
+                }
                 // Termux 风格快捷键（键盘弹出时自动挡在键盘上方）
                 TermuxExtraKeys { p.send(it) }
             }
