@@ -151,7 +151,7 @@ class ContainerEngine(context: Context) {
         if (proot.isEmpty()) return "!proot 运行时缺失（assets/proot 未解出）"
         val rootfs = rootfsDir(info.id)
         if (!File(rootfs, "bin").exists()) return "!rootfs 未就绪，请先重新下载"
-        installCaBundle(id)
+        installCaBundle(info.id)
         val pdir = prootDir().absolutePath
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
         return try {
