@@ -60,11 +60,15 @@ class SshContainer(private val ctx: Context, private val engine: ContainerEngine
             sshdProc = proot as Process
             // 实时显示 sshd 进程（setup/装包/sshd）的输出，避免看起来"卡住"
             Thread {
-                val r = (sshdProc as Process).inputStream.bufferedReader()
-                var ln = r.readLine()
-                while (ln != null) {
-                    onOutput?.invoke("[sshd] $ln\n")
-                    ln = r.readLine()
+                try {
+                    val r = (sshdProc as Process).inputStream.bufferedReader()
+                    var ln = r.readLine()
+                    while (ln != null) {
+                        onOutput?.invoke("[sshd] $ln\n")
+                        ln = r.readLine()
+                    }
+                } catch (e: Exception) {
+                    // 用户退出时 sshdProc 被 destroy，阻塞中的 readLine 抛 InterruptedIOException，忽略以免崩溃
                 }
             }.apply { isDaemon = true; start() }
             var last = ""
