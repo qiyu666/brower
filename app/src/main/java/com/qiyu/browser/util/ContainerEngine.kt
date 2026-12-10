@@ -114,6 +114,7 @@ class ContainerEngine(context: Context) {
                     extractTarGz(tgz, dest)
                     tgz.delete()
                     ok = File(dest, "bin").exists()
+                    installCaBundle(info.id)
                     break
                 } catch (e: Exception) {
                     try { tgz.delete() } catch (_: Exception) {}
@@ -150,6 +151,7 @@ class ContainerEngine(context: Context) {
         if (proot.isEmpty()) return "!proot 运行时缺失（assets/proot 未解出）"
         val rootfs = rootfsDir(info.id)
         if (!File(rootfs, "bin").exists()) return "!rootfs 未就绪，请先重新下载"
+        installCaBundle(id)
         val pdir = prootDir().absolutePath
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
         return try {
@@ -180,6 +182,7 @@ class ContainerEngine(context: Context) {
         if (proot.isEmpty()) return "!proot 运行时缺失"
         val rootfs = rootfsDir(id)
         if (!File(rootfs, "bin").exists()) return "!rootfs 未就绪，请先重新下载"
+        installCaBundle(id)
         val pdir = prootDir().absolutePath
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
         val pub = pubkey.replace("\n", "").replace("\r", "").replace("\t", "").trim().replace("\"", "")
@@ -275,11 +278,11 @@ SSHCFG
         }
     }
 
-    /** 容器包管理器源→国内镜像基础 URL（用 http，避免 proot 里无 CA 证书导致 apt/apk HTTPS 验证失败）；key 为 onboarding 里的 mirror。 */
+    /** 容器包管理器源→国内镜像基础 URL（https；CA 证书由 installCaBundle 放进 rootfs 才能验证）；key 为 onboarding 里的 mirror。 */
     fun mirrorBase(key: String): String = when (key) {
-        "aliyun" -> "http://mirrors.aliyun.com"
-        "tsinghua" -> "http://mirrors.tuna.tsinghua.edu.cn"
-        "ustc" -> "http://mirrors.ustc.edu.cn"
+        "aliyun" -> "https://mirrors.aliyun.com"
+        "tsinghua" -> "https://mirrors.tuna.tsinghua.edu.cn"
+        "ustc" -> "https://mirrors.ustc.edu.cn"
         else -> ""
     }
 
@@ -314,6 +317,27 @@ SSHCFG
             File(dir, "etc/apt/sources.list.d").listFiles()?.forEach { f ->
                 if (f.isFile && f.name.endsWith(".list")) f.writeText(rw(f.readText()))
             }
+        } catch (e: Exception) {
+        }
+    }
+
+    /**
+     * 把内置 CA 证书包（assets/ca/ca-bundle.crt）写进 rootfs 的 openssl 默认位置，
+     * 让容器内 apt-https / apk 能验证 HTTPS。host 侧直接写文件，不解 proot。已存在且非空则跳过。
+     */
+    fun installCaBundle(id: String) {
+        val rootfs = rootfsDir(id)
+        if (!rootfs.exists()) return
+        try {
+            val ca = app.assets.open("ca/ca-bundle.crt").use { it.readBytes() }
+            if (ca.size < 1000) return
+            val cdir = File(rootfs, "etc/ssl/certs").apply { mkdirs() }
+            File(rootfs, "etc/ssl").mkdirs()
+            // Debian/Ubuntu openssl 默认 CAfile
+            File(cdir, "ca-certificates.crt").writeBytes(ca)
+            // Alpine / 通用 openssl 默认
+            File(cdir, "ca-bundle.crt").writeBytes(ca)
+            File(rootfs, "etc/ssl/cert.pem").writeBytes(ca)
         } catch (e: Exception) {
         }
     }
@@ -356,6 +380,7 @@ SSHCFG
     /** 供真 PTY 终端（com.termux TerminalSession）调用：proot 可执行路径 + 参数 + 环境。 */
     fun ptyCommand(id: String): Triple<String, Array<String>, Array<String>> {
         val proot = ensureProot()
+        installCaBundle(id)
         val rootfs = rootfsDir(id).absolutePath
         val pdir = prootDir().absolutePath
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
