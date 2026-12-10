@@ -3,9 +3,12 @@ package com.qiyu.browser.ui.screen
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusRequester
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -22,6 +25,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.text.TextAlign
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -91,61 +96,43 @@ fun ContainerScreen(onBack: () -> Unit) {
             }
             active != null && pty != null -> {
             val p = pty!!
-            Column(Modifier.fillMaxWidth()) {
+            val im = remember { context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager }
+            val fieldFocus = remember { FocusRequester() }
+            Column(Modifier.fillMaxWidth().background(Color(0xFF000000))) {
                 key(seq) {
                     AndroidView(
                         factory = { p.view(it) },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .background(Color(0xFF000000)),
+                            .clickable {
+                                fieldFocus.requestFocus()
+                                val f = context.currentFocus
+                                if (f != null) im.showSoftInput(f, 0) else im.toggleSoftInput(0, 0)
+                            },
                         update = { _ -> }
                     )
                 }
-                // 额外按键（喂给 PTY）：退格/Tab/Esc/Ctrl-C/方向键
-                Row(
-                    Modifier.fillMaxWidth().background(Color(0xFF101014)).padding(horizontal = 6.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    TermKey("⌫") { p.send("\u007f") }
-                    TermKey("Tab") { p.send("\t") }
-                    TermKey("Esc") { p.send("\u001b") }
-                    TermKey("^C") { p.send("\u0003") }
-                    TermKey("↑") { p.send("\u001b[A") }
-                    TermKey("↓") { p.send("\u001b[B") }
-                    TermKey("←") { p.send("\u001b[D") }
-                    TermKey("→") { p.send("\u001b[C") }
-                }
-                // 输入行：回车把命令喂进终端（真 tty，apt 能问 [Y/n]、nano 能全屏）
-                Row(
-                    Modifier.fillMaxWidth().background(Color(0xFF101014)).padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextField(
-                        cmd,
-                        { cmd = it },
-                        modifier = Modifier.weight(1f).background(Color.Transparent),
-                        singleLine = true,
-                        placeholder = { Text("输入命令，回车执行", color = Color(0xFF555555), fontFamily = FontFamily.Monospace) },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { p.send(cmd + "\n"); cmd = "" }),
-                        colors = TextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            cursorColor = Color(0xFF4FC3F7),
-                            focusedLabelColor = Color.White,
-                            unfocusedLabelColor = Color.White,
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent,
-                            focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent
-                        ),
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                            fontFamily = FontFamily.Monospace,
-                            color = Color.White
-                        )
+                // 隐藏输入目标：软键盘焦点落点；敲入即逐字符喂进 PTY，回车执行
+                TextField(
+                    "",
+                    { nt -> if (nt.isNotEmpty()) p.send(nt) },
+                    modifier = Modifier.fillMaxWidth().height(1.dp).imePadding().focusRequester(fieldFocus),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { p.send("\n") }),
+                    colors = TextFieldDefaults.colors(
+                        cursorColor = Color.Transparent,
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        focusedTextColor = Color.Transparent,
+                        unfocusedTextColor = Color.Transparent
                     )
-                }
+                )
+                // Termux 风格快捷键（键盘弹出时自动挡在键盘上方）
+                TermuxExtraKeys { p.send(it) }
             }
             }
             else -> {
@@ -272,6 +259,47 @@ private fun TermKey(label: String, onClick: () -> Unit) {
             fontSize = 13.sp,
             fontFamily = FontFamily.Monospace
         )
+    }
+}
+
+/** Termux 风格快捷键行（两行）：键盘弹出时通过 imePadding 挡在软键盘上方。 */
+@Composable
+private fun TermuxExtraKeys(onKey: (String) -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .imePadding()
+            .background(Color(0xFF101014))
+            .padding(horizontal = 2.dp, vertical = 2.dp)
+    ) {
+        ExtraRow(
+            listOf(
+                "ESC" to "\u001b", "/" to "/", "-" to "-", "HOME" to "\u001b[H",
+                "↑" to "\u001b[A", "END" to "\u001b[F", "PGUP" to "\u001b[5~"
+            ), onKey
+        )
+        ExtraRow(
+            listOf(
+                "⇥" to "\t", "⌫" to "\u007f", "^C" to "\u0003", "←" to "\u001b[D",
+                "↓" to "\u001b[B", "→" to "\u001b[C", "PGDN" to "\u001b[6~"
+            ), onKey
+        )
+    }
+}
+
+@Composable
+private fun ExtraRow(keys: List<Pair<String, String>>, onKey: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth()) {
+        keys.forEach { (label, code) ->
+            Text(
+                label,
+                color = Color(0xFF9FA8DA),
+                fontSize = 13.sp,
+                fontFamily = FontFamily.Monospace,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f).clickable { onKey(code) }.padding(vertical = 6.dp)
+            )
+        }
     }
 }
 
