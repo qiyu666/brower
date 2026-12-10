@@ -48,6 +48,8 @@ fun ContainerScreen(onBack: () -> Unit) {
     val main = remember { Handler(Looper.getMainLooper()) }
     val prefs = remember { context.getSharedPreferences("nova_settings", Context.MODE_PRIVATE) }
     var showOnboarding by remember { mutableStateOf(!prefs.getBoolean("container_onboarded", false)) }
+    val im = remember { context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager }
+    val fieldFocus = remember { FocusRequester() }
 
     var downloading by remember { mutableStateOf<String?>(null) }
     var progress by remember { mutableStateOf(0) }
@@ -95,8 +97,6 @@ fun ContainerScreen(onBack: () -> Unit) {
             }
             active != null && pty != null -> {
             val p = pty!!
-            val im = remember { context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager }
-            val fieldFocus = remember { FocusRequester() }
             Column(Modifier.fillMaxWidth().background(Color(0xFF000000))) {
                 key(seq) {
                     AndroidView(
@@ -177,6 +177,8 @@ fun ContainerScreen(onBack: () -> Unit) {
                             val pt = PtyTerminal(context, d)
                             // 真 PTY：直接 proot /bin/sh（不依赖 sshd/openssh），比 SSH 路径可靠（无装包/启动时序/进程被杀问题）
                             pt.onShellFinished = { pty = null; active = null }
+                            // 点终端任意处（Termux onSingleTapUp）→ 弹软键盘
+                            pt.onTap = { fieldFocus.requestFocus(); im.toggleSoftInput(0, 0) }
                             pty = pt
                             seq++
                         },

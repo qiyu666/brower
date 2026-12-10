@@ -20,6 +20,8 @@ class PtyTerminal(private val ctx: Context, distro: ContainerEngine.DistroInfo) 
 
     // 命令结束（shell 退出）时回调，让界面能复位
     @Volatile var onShellFinished: (() -> Unit)? = null
+    // 在终端里单击时回调（用来弹软键盘）
+    @Volatile var onTap: (() -> Unit)? = null
     @Volatile private var currentView: TerminalView? = null
 
     private val sessionClient = object : TerminalSessionClient {
@@ -48,7 +50,7 @@ class PtyTerminal(private val ctx: Context, distro: ContainerEngine.DistroInfo) 
 
     private val viewClient = object : TerminalViewClient {
         override fun onScale(scale: Float) = 1f
-        override fun onSingleTapUp(e: MotionEvent) {}
+        override fun onSingleTapUp(e: MotionEvent) { onTap?.invoke() }
         override fun shouldBackButtonBeMappedToEscape() = true
         override fun shouldEnforceCharBasedInput() = false
         override fun shouldUseCtrlSpaceWorkaround() = false
