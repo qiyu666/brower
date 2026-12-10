@@ -369,6 +369,7 @@ SSHCFG
                 env["PROOT_TMP_DIR"] = tmpDir.absolutePath
                 env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
                 env["HOME"] = "/root"
+                env["SSL_CERT_FILE"] = "/etc/ssl/certs/ca-bundle.crt"
                 redirectErrorStream(true)
             }.start()
             p.waitFor() == 0
@@ -397,7 +398,10 @@ SSHCFG
             "PROOT_TMP_DIR=$tmpDir",
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "HOME=/root",
+            "USER=root",
+            "PS1=#",
             "TERM=xterm-256color",
+            "SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt",
         )
         // proot 伪装 root（-0）下，apt 默认会降权到 _apt 用户再跑 dpkg → dpkg 报"需要 superuser"；
         // 写一份 apt 配置：用 root 沙箱 + 关管道/pdiffs（proot 下会卡）。写在 guest 里（宿主路径可写）。
