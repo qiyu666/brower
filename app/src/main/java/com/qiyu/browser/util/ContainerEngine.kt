@@ -401,7 +401,8 @@ SSHCFG
             "SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt",
         )
         // proot 伪装 root（-0）下，apt 默认会降权到 _apt 用户再跑 dpkg → dpkg 报"需要 superuser"；
-        // 写一份 apt 配置：用 root 沙箱 + 关管道/pdiffs（proot 下会卡）。写在 guest 里（宿主路径可写）。
+        // 写 apt 配置：root 沙箱（proot 里不降权到 _apt，避免 dpkg“requires superuser”）+ 关管道/pdiffs（proot 下会卡）。
+        // 写 .d 文件 + 追到主 apt.conf 末尾（last-wins），保证 apt 与 apt-get 都吃到。
         if (id == "debian" || id == "ubuntu") {
             val cdir = File(rootfsDir(id), "etc/apt/apt.conf.d").apply { mkdirs() }
             File(cdir, "99proot").writeText(
@@ -409,6 +410,11 @@ SSHCFG
                     "Acquire::http::Pipeline-Depth \"0\";\n" +
                     "Acquire::PDiffs \"false\";\n"
             )
+            val main = File(rootfsDir(id), "etc/apt/apt.conf")
+            if (main.exists()) {
+                val t = main.readText()
+                if (!t.contains("APT::Sandbox::User")) main.appendText("APT::Sandbox::User \"root\";\n")
+            }
         }
         return Triple(proot, args, env)
     }
