@@ -165,6 +165,7 @@ class ContainerEngine(context: Context) {
                 env["PROOT_LOADER"] = "$pdir/loader"
                 env["PROOT_LOADER_32"] = "$pdir/loader32"
                 env["PROOT_TMP_DIR"] = tmpDir.absolutePath
+                env["PROOT_NO_SECCOMP"] = "1"
                 env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
                 env["HOME"] = "/root"
             }.start()
@@ -229,6 +230,7 @@ SSHCFG
                 env["PROOT_LOADER"] = "$pdir/loader"
                 env["PROOT_LOADER_32"] = "$pdir/loader32"
                 env["PROOT_TMP_DIR"] = tmpDir.absolutePath
+                env["PROOT_NO_SECCOMP"] = "1"
                 env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
                 env["HOME"] = "/root"
                 redirectErrorStream(true)
@@ -267,6 +269,7 @@ SSHCFG
                 env["PROOT_LOADER"] = "$pdir/loader"
                 env["PROOT_LOADER_32"] = "$pdir/loader32"
                 env["PROOT_TMP_DIR"] = tmpDir.absolutePath
+                env["PROOT_NO_SECCOMP"] = "1"
                 env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
                 env["HOME"] = "/root"
                 env["ROOTPW"] = password
@@ -364,6 +367,7 @@ SSHCFG
                 env["PROOT_LOADER"] = "$pdir/loader"
                 env["PROOT_LOADER_32"] = "$pdir/loader32"
                 env["PROOT_TMP_DIR"] = tmpDir.absolutePath
+                env["PROOT_NO_SECCOMP"] = "1"
                 env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
                 env["HOME"] = "/root"
                 env["SSL_CERT_FILE"] = "/etc/ssl/certs/ca-bundle.crt"
@@ -393,6 +397,7 @@ SSHCFG
             "PROOT_LOADER=$pdir/loader",
             "PROOT_LOADER_32=$pdir/loader32",
             "PROOT_TMP_DIR=$tmpDir",
+            "PROOT_NO_SECCOMP=1",
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "HOME=/root",
             "USER=root",
