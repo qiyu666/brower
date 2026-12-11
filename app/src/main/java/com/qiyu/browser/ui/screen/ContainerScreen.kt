@@ -112,10 +112,19 @@ fun ContainerScreen(onBack: () -> Unit) {
                         update = { _ -> }
                     )
                 }
-                // 隐藏输入目标：软键盘焦点落点；敲入即逐字符喂进 PTY，回车执行
+                // 隐藏输入目标：软键盘焦点落点；把“输入行”的增/删差异喂进 PTY（含键盘退格），回车执行
                 TextField(
                     input,
-                    { input = it },
+                    { newText ->
+                        val old = input
+                        input = newText
+                        val delta = when {
+                            newText.length > old.length && newText.startsWith(old) -> newText.substring(old.length)
+                            newText.length < old.length && old.startsWith(newText) -> "\u007f".repeat(old.length - newText.length)
+                            else -> newText
+                        }
+                        if (delta.isNotEmpty()) p.send(delta)
+                    },
                     modifier = Modifier.fillMaxWidth().height(1.dp).imePadding().focusRequester(fieldFocus),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
@@ -130,10 +139,6 @@ fun ContainerScreen(onBack: () -> Unit) {
                         unfocusedTextColor = Color.Transparent
                     )
                 )
-                // 逐字符喂进 PTY（真实状态累积后发出并清空，避免“固定空值”导致连续同字符丢失）
-                LaunchedEffect(input) {
-                    if (input.isNotEmpty()) { p.send(input); input = "" }
-                }
                 // Termux 风格快捷键（键盘弹出时自动挡在键盘上方）
                 TermuxExtraKeys { p.send(it) }
             }
