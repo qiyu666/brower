@@ -386,7 +386,7 @@ SSHCFG
             "-0", "-r", rootfs,
             "-b", "/dev", "-b", "/proc", "-b", "/sys",
             "-w", "/", "--link2symlink",
-            "/bin/sh",
+            "/bin/sh", "-l",
         )
         val env = arrayOf(
             "LD_LIBRARY_PATH=$pdir",
