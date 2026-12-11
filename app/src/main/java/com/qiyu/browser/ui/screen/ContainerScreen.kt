@@ -53,7 +53,6 @@ fun ContainerScreen(onBack: () -> Unit) {
     var input by remember { mutableStateOf("") }
 
     var downloading by remember { mutableStateOf<String?>(null) }
-    var updating by remember { mutableStateOf<String?>(null) }
     var progress by remember { mutableStateOf(0) }
     var active by remember { mutableStateOf<ContainerEngine.DistroInfo?>(null) }
     var pty by remember { mutableStateOf<PtyTerminal?>(null) }
@@ -196,15 +195,6 @@ fun ContainerScreen(onBack: () -> Unit) {
                         onClear = {
                             engine.deleteContainer(d.id)
                             tick++
-                        },
-                        updating = updating == d.id,
-                        onUpdate = {
-                            if (updating != null) return@ContainerRow
-                            updating = d.id
-                            scope.launch(Dispatchers.IO) {
-                                engine.quickUpdate(d.id)
-                                withContext(Dispatchers.Main) { updating = null; tick++ }
-                            }
                         }
                     )
                 }
@@ -231,9 +221,7 @@ private fun ContainerRow(
     progress: Int,
     onDownload: () -> Unit,
     onEnter: () -> Unit,
-    onClear: () -> Unit,
-    updating: Boolean = false,
-    onUpdate: () -> Unit = {}
+    onClear: () -> Unit
 ) {
     Card(
         shape = RoundedCornerShape(14.dp),
@@ -257,9 +245,6 @@ private fun ContainerRow(
                 ready -> {
                     Row {
                         TextButton(onClick = onEnter) { Text(AppStrings.t("container_enter")) }
-                        TextButton(onClick = onUpdate, enabled = !updating) {
-                            Text(if (updating) AppStrings.t("container_updating") else AppStrings.t("container_update"))
-                        }
                         TextButton(onClick = onClear) { Text(AppStrings.t("container_clear")) }
                     }
                 }

@@ -350,11 +350,8 @@ SSHCFG
         if (!File(rootfs, "bin").exists()) return false
         val pdir = prootDir().absolutePath
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
-        // 写 apt 沙箱配置（proot 里让 dpkg 以 root 跑，修“requires superuser”）+ 更新索引 + 装 ca-certificates/openssh-server；best-effort
-        val cmd = if (id == "debian" || id == "ubuntu")
-            "mkdir -p /etc/apt/apt.conf.d; echo 'APT::Sandbox::User \"root\";' > /etc/apt/apt.conf.d/99proot; apt-get update -y; DEBIAN_FRONTEND=noninteractive apt-get install -y -o Acquire::http::Pipeline-Depth=0 -o Acquire::PDiffs=false -o APT::Sandbox::User=root ca-certificates openssh-server"
-        else
-            "apk update; apk add --no-cache ca-certificates openssh"
+        // 只刷新包索引（依赖你在终端里手动 apt-get install）；best-effort
+        val cmd = if (id == "debian" || id == "ubuntu") "apt-get update -y" else "apk update"
         return try {
             val p = ProcessBuilder(
                 proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
