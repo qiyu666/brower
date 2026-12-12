@@ -23,26 +23,28 @@ class WebSearcher(@Suppress("UNUSED_PARAMETER") context: Context) {
     fun search(query: String, engine: String, limit: Int = 6, onResult: (List<Hit>) -> Unit) {
         Thread {
             val dbg = StringBuilder()
-            // 1) 用户设置的引擎（buildSearchUrl 构造 URL，通用解析）
-            var hits = engineSearch(query, engine, limit, dbg)
-            // 2) 取不到再兜底：DuckDuckGo html → cn.bing
-            if (hits.isEmpty()) { val h = tryDdg(query, limit, dbg); if (h.isNotEmpty()) hits = h }
-            if (hits.isEmpty()) { val h = tryBing("cn.bing", "https://cn.bing.com/search?q=", query, limit, dbg); if (h.isNotEmpty()) hits = h }
+            // 选“能纯 HTTP 稳定抓取”的解析器；Google/Baidu/Yahoo 的 SERP 纯 HTTP 常拿不到有效结果（JS/验证页），
+            // 直接走可稳定抓取的 DuckDuckGo html 端点，保证结果与 query 相关而非“相关/热门”页脚链接。
+            var hits = when (engine) {
+                "bing" -> fetchBing(query, limit, "https://www.bing.com/search?q=", dbg)
+                "duckduckgo" -> fetchDdg(query, limit, dbg)
+                "google" -> { val g = fetchGoogle(query, limit, dbg); if (g.isNotEmpty()) g else fetchDdg(query, limit, dbg) }
+                else -> fetchDdg(query, limit, dbg)   // baidu/yahoo/未知 → 可靠源
+            }
+            // 结果太少（<2）再兜底：DDG html → cn.bing
+            if (hits.size < 2 && engine != "duckduckgo") { val d = fetchDdg(query, limit, dbg); if (d.size > hits.size) hits = d }
+            if (hits.size < 2) { val b = fetchBing(query, limit, "https://cn.bing.com/search?q=", dbg); if (b.size > hits.size) hits = b }
             lastDebug = dbg.toString()
             main.post { onResult(hits) }
         }.apply { isDaemon = true }.start()
     }
 
-    /** 用用户选的引擎构造搜索 URL 并抓取解析（引擎 HTML 解析不了会拿到 0，由后续兜底接手）。 */
-    private fun engineSearch(query: String, engine: String, limit: Int, dbg: StringBuilder): List<Hit> {
-        val url = WebUtils.buildSearchUrl(query, engine)
-        return runCatching {
-            val html = httpGet(url)
-            val out = bingParse(html, limit)
-            dbg.append("$engine:${html.length}b/${out.size} ")
-            out
-        }.getOrDefault(emptyList())
-    }
+    private fun fetchGoogle(query: String, limit: Int, dbg: StringBuilder): List<Hit> = runCatching {
+        val html = httpGet(WebUtils.buildSearchUrl(query, "google"))
+        val out = googleParse(html, limit)
+        dbg.append("google:${html.length}b/${out.size} ")
+        out
+    }.getOrDefault(emptyList())
 
     fun read(url: String, cap: Int = 8, onResult: (List<String>) -> Unit) {
         Thread {
@@ -63,7 +65,8 @@ class WebSearcher(@Suppress("UNUSED_PARAMETER") context: Context) {
         }.apply { isDaemon = true }.start()
     }
 
-    private fun tryBing(tag: String, baseUrl: String, query: String, limit: Int, dbg: StringBuilder): List<Hit> {
+    private fun fetchBing(query: String, limit: Int, baseUrl: String, dbg: StringBuilder): List<Hit> {
+        val tag = if (baseUrl.contains("cn.")) "cn.bing" else "bing"
         val r = runCatching {
             val html = httpGet(baseUrl + URLEncoder.encode(query, "UTF-8"))
             val out = bingParse(html, limit)
@@ -73,7 +76,7 @@ class WebSearcher(@Suppress("UNUSED_PARAMETER") context: Context) {
         return r.getOrDefault(emptyList())
     }
 
-    private fun tryDdg(query: String, limit: Int, dbg: StringBuilder): List<Hit> {
+    private fun fetchDdg(query: String, limit: Int, dbg: StringBuilder): List<Hit> {
         val r = runCatching {
             val html = httpGet("https://html.duckduckgo.com/html/?q=" + URLEncoder.encode(query, "UTF-8"))
             val out = ddgParse(html, limit)
@@ -83,12 +86,11 @@ class WebSearcher(@Suppress("UNUSED_PARAMETER") context: Context) {
         return r.getOrDefault(emptyList())
     }
 
-    /** Bing 结果：先按 b_algo 块解析，空则用通用 <a href=真实URL> 兜底。 */
+    /** Bing 结果：只解析 b_algo 有机结果块（不做通用全页链接兑底，避免抓到“相关/热门”无关链接；抓不到交给 DDG 兜底）。 */
     private fun bingParse(html: String, limit: Int): List<Hit> {
         val out = ArrayList<Hit>()
         val hrefRe = Regex("""href="(https?://[^"]+)"""")
         val h2Re = Regex("""<h2[^>]*>(.*?)</h2>""", RegexOption.DOT_MATCHES_ALL)
-        // 1) b_algo 块
         for (b in html.split(Regex("""class="b_algo""""))) {
             if (out.size >= limit) break
             var u: String? = null
@@ -102,15 +104,19 @@ class WebSearcher(@Suppress("UNUSED_PARAMETER") context: Context) {
             if (title.length < 3 || out.any { it.url == u }) continue
             out.add(Hit(title, u))
         }
-        if (out.isNotEmpty()) return out
-        // 2) 通用：整页 <a href=真实URL>TEXT</a>
-        val reA = Regex("""<a[^>]*href="(https?://[^"]+)"[^>]*>(.*?)</a>""", RegexOption.DOT_MATCHES_ALL)
+        return out
+    }
+
+    /** Google 有机结果：<a href=真实URL> 直接包 <h3>标题</h3>（纯 HTTP 常拿到验证/同意页 → 多为 0，交给 DDG 兜底）。 */
+    private fun googleParse(html: String, limit: Int): List<Hit> {
+        val out = ArrayList<Hit>()
+        val reA = Regex("""<a[^>]*href="(https?://[^"]+)"[^>]*>\s*<h3[^>]*>(.*?)</h3>""", RegexOption.DOT_MATCHES_ALL)
         for (m in reA.findAll(html)) {
             if (out.size >= limit) break
             val u = decode(m.groupValues[1])
             if (!isRealLink(u)) continue
             val title = cleanText(m.groupValues[2])
-            if (title.length < 4 || out.any { it.url == u }) continue
+            if (title.length < 3 || out.any { it.url == u }) continue
             out.add(Hit(title, u))
         }
         return out
