@@ -184,6 +184,8 @@ fun ContainerScreen(onBack: () -> Unit) {
                             ssh?.close(); ssh = null
                             pty?.finish(); pty = null
                             active = d
+                            // 后台补齐 fakeroot（给 apt/apt-get 套上，非 root 也能装包）；已有则幂等跳过
+                            scope.launch { engine.ensureFakerootAsync(d.id) }
                             val pt = PtyTerminal(context, d)
                             // 真 PTY：直接 proot /bin/sh（不依赖 sshd/openssh），比 SSH 路径可靠（无装包/启动时序/进程被杀问题）
                             pt.onShellFinished = { pty = null; active = null }

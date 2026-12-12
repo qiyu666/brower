@@ -115,6 +115,7 @@ class ContainerEngine(context: Context) {
                     tgz.delete()
                     ok = File(dest, "bin").exists()
                     installCaBundle(info.id)
+                    ensureFakeroot(info.id)
                     break
                 } catch (e: Exception) {
                     try { tgz.delete() } catch (_: Exception) {}
@@ -374,6 +375,75 @@ SSHCFG
             false
         }
     }
+
+    /**
+     * 把 fakeroot + libfakeroot 解进 rootfs，并给 apt/apt-get 套上 fakeroot-tcp（proot 非 root 也能装包）。
+     * proot -0 在这类设备上不真给 uid=0，dpkg 的 geteuid() 仍非 0 → apt 报"requires superuser"；
+     * fakeroot-tcp 用 LD_PRELOAD 把 geteuid/setuid 骗成 0，绕开该限制。idempotent（marker）；best-effort（需联网）。
+     * 仅 deb（debian/ubuntu）；alpine 走 apk，另行处理。
+     */
+    fun ensureFakeroot(id: String): Boolean {
+        if (id != "debian" && id != "ubuntu") return true
+        val proot = ensureProot()
+        if (proot.isEmpty()) return false
+        val rootfs = rootfsDir(id)
+        if (!File(rootfs, "bin").exists()) return false
+        if (File(rootfs, ".qiyu-fakeroot-ok").exists()) return true
+        installCaBundle(id)
+        val pdir = prootDir().absolutePath
+        val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
+        val script = """
+            set -e
+            [ -f /.qiyu-fakeroot-ok ] && exit 0
+            cd /
+            apt-get update -y >/dev/null 2>&1 || true
+            apt-get download fakeroot libfakeroot
+            dpkg -x /fakeroot_*.deb /
+            dpkg -x /libfakeroot_*.deb /
+            mkdir -p /usr/local/bin
+            cat > /usr/local/bin/fakeroot <<'QF'
+            #!/bin/sh
+            exec /usr/bin/fakeroot-tcp "$@"
+            QF
+            cat > /usr/local/bin/apt-get <<'QF'
+            #!/bin/sh
+            exec /usr/local/bin/fakeroot /usr/bin/apt-get "$@"
+            QF
+            cat > /usr/local/bin/apt <<'QF'
+            #!/bin/sh
+            exec /usr/local/bin/fakeroot /usr/bin/apt "$@"
+            QF
+            chmod +x /usr/local/bin/fakeroot /usr/local/bin/apt-get /usr/local/bin/apt
+            rm -f /fakeroot_*.deb /libfakeroot_*.deb
+            touch /.qiyu-fakeroot-ok
+        """.trimIndent()
+        return try {
+            val p = ProcessBuilder(
+                proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
+                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
+                "-w", "/", "--link2symlink",
+                "/bin/sh", "-c", script
+            ).apply {
+                val env = environment()
+                env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib"
+                env["PROOT_LOADER"] = "$pdir/loader"
+                env["PROOT_LOADER_32"] = "$pdir/loader32"
+                env["PROOT_TMP_DIR"] = tmpDir.absolutePath
+                env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                env["HOME"] = "/root"
+                env["SSL_CERT_FILE"] = "/etc/ssl/certs/ca-bundle.crt"
+                redirectErrorStream(true)
+            }.start()
+            val done = p.waitFor(150, java.util.concurrent.TimeUnit.SECONDS)
+            if (!done) p.destroyForcibly()
+            File(rootfs, ".qiyu-fakeroot-ok").exists()
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** 非阻塞入口（UI 侧调用）：切到 IO 线程跑 ensureFakeroot，避免主线程 ANR。 */
+    suspend fun ensureFakerootAsync(id: String): Boolean = withContext(Dispatchers.IO) { ensureFakeroot(id) }
 
     /** 供真 PTY 终端（com.termux TerminalSession）调用：proot 可执行路径 + 参数 + 环境。 */
     fun ptyCommand(id: String): Triple<String, Array<String>, Array<String>> {
