@@ -131,6 +131,7 @@ class ContainerEngine(context: Context) {
                     ok = File(dest, "bin").exists()
                     installCaBundle(info.id)
                     ensureFakeroot(info.id)
+                    provisionSystemEtc(info.id)
                     break
                 } catch (e: Exception) {
                     try { tgz.delete() } catch (_: Exception) {}
@@ -454,6 +455,53 @@ SSHCFG
 
     /** 非阻塞入口（UI 侧调用）：切到 IO 线程跑 ensureFakeroot，避免主线程 ANR。 */
     suspend fun ensureFakerootAsync(id: String): Boolean = withContext(Dispatchers.IO) { ensureFakeroot(id) }
+
+    /**
+     * 补全 /etc 系统组（幂等）：旧 rootfs 只有 root 且无 gshadow/shadow，passwd 包 postinst 会 groupadd shadow
+     * （proot 无 audit 接口 → abort → GID 42 冲突 → dpkg error）。这里确保 shadow:x:42 在 /etc/group、
+     * 并补齐 gshadow/shadow/nobody，让 apt upgrade 跑通。marker 幂等；对已有容器（未重下 rootfs）也能自愈。
+     */
+    fun provisionSystemEtc(id: String): Boolean {
+        val rt = prootRuntime() ?: return false
+        val proot = rt.exe.absolutePath
+        val rootfs = rootfsDir(id)
+        if (!File(rootfs, "bin").exists()) return false
+        if (File(rootfs, ".qiyu-etc-ok").exists()) return true
+        val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
+        val script = """
+            set -e
+            grep -qE '^shadow:.*:42:' /etc/group || echo 'shadow:x:42:' >> /etc/group
+            [ -f /etc/gshadow ] || awk -F: '{print $1":*::"}' /etc/group > /etc/gshadow
+            [ -f /etc/shadow ]  || awk -F: '{print $1":!:0:0:99999:7:::"}' /etc/passwd > /etc/shadow
+            grep -qE '^nobody:' /etc/passwd || echo 'nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin' >> /etc/passwd
+            touch /.qiyu-etc-ok
+        """.trimIndent()
+        return try {
+            val p = ProcessBuilder(
+                proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
+                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
+                "-w", "/", "--link2symlink",
+                "/bin/sh", "-c", script
+            ).apply {
+                val env = environment()
+                env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib"
+                env["PROOT_LOADER"] = rt.loader.absolutePath
+                env["PROOT_LOADER_32"] = rt.loader32.absolutePath
+                env["PROOT_TMP_DIR"] = tmpDir.absolutePath
+                env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                env["HOME"] = "/root"
+                env["SSL_CERT_FILE"] = "/etc/ssl/certs/ca-bundle.crt"
+                redirectErrorStream(true)
+            }.start()
+            val done = p.waitFor(60, java.util.concurrent.TimeUnit.SECONDS)
+            if (!done) p.destroyForcibly()
+            File(rootfs, ".qiyu-etc-ok").exists()
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    suspend fun provisionSystemEtcAsync(id: String): Boolean = withContext(Dispatchers.IO) { provisionSystemEtc(id) }
 
     /** 供真 PTY 终端（com.termux TerminalSession）调用：proot 可执行路径 + 参数 + 环境。 */
     fun ptyCommand(id: String): Triple<String, Array<String>, Array<String>> {
