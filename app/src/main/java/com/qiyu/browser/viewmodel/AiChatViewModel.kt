@@ -254,7 +254,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
             }.getOrDefault("")
             val lines = planOut.lines()
             val keyword = lines.firstOrNull { it.trimStart().startsWith("SEARCH:") }
-                ?.substringAfter("SEARCH:").trim().ifBlank { q } ?: q
+                ?.let { it.substringAfter("SEARCH:").trim().ifBlank { q } } ?: q
             val directUrls = lines.map { it.trimStart() }.filter { it.startsWith("URL:") }
                 .map { it.substringAfter("URL:").trim() }.filter { it.startsWith("http") }.distinct().take(4)
             // 2) 搜索关键词 + 直接抓 directUrls（优先）与搜索结果页，一起喂模型
