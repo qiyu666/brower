@@ -106,7 +106,7 @@ fun ContainerScreen(onBack: () -> Unit) {
                             .weight(1f)
                             .fillMaxWidth()
                             .clickable {
-                                fieldFocus.requestFocus()
+                                runCatching { fieldFocus.requestFocus() }
                                 im.toggleSoftInput(0, 0)
                             },
                         update = { _ -> }
@@ -190,7 +190,7 @@ fun ContainerScreen(onBack: () -> Unit) {
                             // 真 PTY：直接 proot /bin/sh（不依赖 sshd/openssh），比 SSH 路径可靠（无装包/启动时序/进程被杀问题）
                             pt.onShellFinished = { pty = null; active = null }
                             // 点终端任意处（Termux onSingleTapUp）→ 弹软键盘
-                            pt.onTap = { fieldFocus.requestFocus(); im.toggleSoftInput(0, 0) }
+                            pt.onTap = { runCatching { fieldFocus.requestFocus() }; im.toggleSoftInput(0, 0) }
                             pty = pt
                             seq++
                         },

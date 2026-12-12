@@ -88,20 +88,30 @@ class ContainerEngine(context: Context) {
         return proot.absolutePath
     }
 
-    /** 把 noaudit 桩（LD_PRELOAD）装进 rootfs：stub audit_open 等，让 shadow 的 groupadd/useradd 在 proot（无 audit 接口）里不再 abort。仅 deb/ubuntu（有 /etc/apt）需要；alpine 不用。 */
+    /**
+     * 用 stubbed 的 libaudit.so.1 覆盖 rootfs 里的同名库：shadow 的 groupadd/useradd 链接 libaudit，
+     * proot 无 audit 接口 → audit_open()<0 → “Cannot open audit interface - aborting”。桩的 audit_open 返回有效 fd、
+     * audit_log_* 返回成功，groupadd/useradd 就不再 abort。仅 deb/ubuntu（有 /etc/apt）；alpine 不用。每次进终端重跑可自愈（apt 升级了 libaudit1 也会被重新盖回去）。
+     */
     private fun installNoaudit(rootfs: File): Boolean {
         if (!File(rootfs, "etc/apt").exists()) return false
-        return try {
-            val out = File(rootfs, "usr/local/lib/libnoaudit.so")
-            out.parentFile?.mkdirs()
-            app.assets.open("noaudit/libnoaudit.so").use { ins -> out.outputStream().use { ins.copyTo(it) } }
-            true
-        } catch (e: Exception) { false }
+        var ok = false
+        val candidates = listOf(
+            "usr/lib/aarch64-linux-gnu/libaudit.so.1",
+            "lib/aarch64-linux-gnu/libaudit.so.1"
+        )
+        for (rel in candidates) {
+            val target = File(rootfs, rel)
+            if (target.isDirectory) continue
+            if (!target.exists() && target.parentFile?.exists() != true) continue
+            try {
+                if (target.exists()) target.delete()
+                app.assets.open("noaudit/libaudit.so.1").use { ins -> target.outputStream().use { ins.copyTo(it) } }
+                ok = true
+            } catch (e: Exception) { }
+        }
+        return ok
     }
-
-    /** deb/ubuntu 才设 LD_PRELOAD 指向 noaudit 桩；alpine 返回空（避免 musl 预加载 glibc .so）。 */
-    private fun noauditPreload(rootfs: File): String =
-        if (File(rootfs, "etc/apt").exists()) "/usr/local/lib/libnoaudit.so" else ""
 
     /** 下载 + 解压某发行版 rootfs。onProgress 0..100（IO 线程回调，调用方需切主线程更新 UI）。返回是否成功。 */
     suspend fun downloadAndExtract(info: DistroInfo, onProgress: (Int) -> Unit): Boolean =
@@ -194,7 +204,6 @@ class ContainerEngine(context: Context) {
             ).apply {
                 val env = environment()
                 env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib"
-                env["LD_PRELOAD"] = noauditPreload(rootfs)
                 env["PROOT_LOADER"] = rt.loader.absolutePath
                 env["PROOT_LOADER_32"] = rt.loader32.absolutePath
                 env["PROOT_TMP_DIR"] = tmpDir.absolutePath
@@ -258,7 +267,6 @@ SSHCFG
             ).apply {
                 val env = environment()
                 env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib"
-                env["LD_PRELOAD"] = noauditPreload(rootfs)
                 env["PROOT_LOADER"] = rt.loader.absolutePath
                 env["PROOT_LOADER_32"] = rt.loader32.absolutePath
                 env["PROOT_TMP_DIR"] = tmpDir.absolutePath
@@ -296,7 +304,6 @@ SSHCFG
             ).apply {
                 val env = environment()
                 env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib"
-                env["LD_PRELOAD"] = noauditPreload(rootfs)
                 env["PROOT_LOADER"] = rt.loader.absolutePath
                 env["PROOT_LOADER_32"] = rt.loader32.absolutePath
                 env["PROOT_TMP_DIR"] = tmpDir.absolutePath
@@ -393,7 +400,6 @@ SSHCFG
             ).apply {
                 val env = environment()
                 env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib"
-                env["LD_PRELOAD"] = noauditPreload(rootfs)
                 env["PROOT_LOADER"] = rt.loader.absolutePath
                 env["PROOT_LOADER_32"] = rt.loader32.absolutePath
                 env["PROOT_TMP_DIR"] = tmpDir.absolutePath
@@ -457,7 +463,6 @@ SSHCFG
             ).apply {
                 val env = environment()
                 env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib"
-                env["LD_PRELOAD"] = noauditPreload(rootfs)
                 env["PROOT_LOADER"] = rt.loader.absolutePath
                 env["PROOT_LOADER_32"] = rt.loader32.absolutePath
                 env["PROOT_TMP_DIR"] = tmpDir.absolutePath
@@ -507,7 +512,6 @@ SSHCFG
             ).apply {
                 val env = environment()
                 env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib"
-                env["LD_PRELOAD"] = noauditPreload(rootfs)
                 env["PROOT_LOADER"] = rt.loader.absolutePath
                 env["PROOT_LOADER_32"] = rt.loader32.absolutePath
                 env["PROOT_TMP_DIR"] = tmpDir.absolutePath
@@ -542,7 +546,6 @@ SSHCFG
         )
         val env = arrayOf(
             "LD_LIBRARY_PATH=/system/lib64:/system/lib",
-            "LD_PRELOAD=" + noauditPreload(rootfsDir(id)),
             "PROOT_LOADER=" + rt.loader.absolutePath,
             "PROOT_LOADER_32=" + rt.loader32.absolutePath,
             "PROOT_TMP_DIR=$tmpDir",
