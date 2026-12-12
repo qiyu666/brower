@@ -54,8 +54,23 @@ class ContainerEngine(context: Context) {
 
     private fun prootDir(): File = File(app.filesDir, "container/proot")
 
+    /** proot 运行时三件套（可执行 + 64/32 loader）。 */
+    private data class ProotRuntime(val exe: File, val loader: File, val loader32: File)
+
+    /** 返回可用的 proot 运行时：优先 nativeLibraryDir（App 内唯一可 execve 的位置，be-root 的 uid 伪装依赖 loader 在此正常 exec），否则回退 filesDir。 */
+    private fun prootRuntime(): ProotRuntime? {
+        val nl = app.applicationInfo.nativeLibraryDir
+        val e = File(nl, "libproot.so")
+        val l = File(nl, "libproot-loader.so")
+        val l32 = File(nl, "libproot-loader32.so")
+        if (e.exists() && l.exists() && l32.exists()) return ProotRuntime(e, l, l32)
+        val dir = ensureProotLegacy()
+        if (dir.isEmpty()) return null
+        return ProotRuntime(File(dir, "proot"), File(dir, "loader"), File(dir, "loader32"))
+    }
+
     @Synchronized
-    private fun ensureProot(): String {
+    private fun ensureProotLegacy(): String {
         val dir = prootDir()
         val proot = File(dir, "proot")
         // 每次都覆盖：确保换新 proot 后老用户也能用到（之前旧 proot 残留会导致 uid 伪装失败）
@@ -148,12 +163,11 @@ class ContainerEngine(context: Context) {
 
     /** 起一个 proot shell。返回 Process 或失败原因（以 "!" 开头）供界面提示。 */
     fun launchShell(info: DistroInfo): Any {
-        val proot = ensureProot()
-        if (proot.isEmpty()) return "!proot 运行时缺失（assets/proot 未解出）"
+        val rt = prootRuntime() ?: return "!proot 运行时缺失（nativeLibraryDir 无 libproot.so）"
+        val proot = rt.exe.absolutePath
         val rootfs = rootfsDir(info.id)
         if (!File(rootfs, "bin").exists()) return "!rootfs 未就绪，请先重新下载"
         installCaBundle(info.id)
-        val pdir = prootDir().absolutePath
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
         return try {
             ProcessBuilder(
@@ -163,8 +177,8 @@ class ContainerEngine(context: Context) {
             ).apply {
                 val env = environment()
                 env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib"
-                env["PROOT_LOADER"] = "$pdir/loader"
-                env["PROOT_LOADER_32"] = "$pdir/loader32"
+                env["PROOT_LOADER"] = rt.loader.absolutePath
+                env["PROOT_LOADER_32"] = rt.loader32.absolutePath
                 env["PROOT_TMP_DIR"] = tmpDir.absolutePath
                 env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
                 env["HOME"] = "/root"
@@ -179,12 +193,11 @@ class ContainerEngine(context: Context) {
      * 返回持久 Process（调用方持有；断开时 kill）。失败返回字符串。
      */
     fun launchSshd(id: String, pubkey: String, port: Int): Any {
-        val proot = ensureProot()
-        if (proot.isEmpty()) return "!proot 运行时缺失"
+        val rt = prootRuntime() ?: return "!proot 运行时缺失（nativeLibraryDir 无 libproot.so）"
+        val proot = rt.exe.absolutePath
         val rootfs = rootfsDir(id)
         if (!File(rootfs, "bin").exists()) return "!rootfs 未就绪，请先重新下载"
         installCaBundle(id)
-        val pdir = prootDir().absolutePath
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
         val pub = pubkey.replace("\n", "").replace("\r", "").replace("\t", "").trim().replace("\"", "")
         val isDeb = id == "debian" || id == "ubuntu"
@@ -227,8 +240,8 @@ SSHCFG
             ).apply {
                 val env = environment()
                 env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib"
-                env["PROOT_LOADER"] = "$pdir/loader"
-                env["PROOT_LOADER_32"] = "$pdir/loader32"
+                env["PROOT_LOADER"] = rt.loader.absolutePath
+                env["PROOT_LOADER_32"] = rt.loader32.absolutePath
                 env["PROOT_TMP_DIR"] = tmpDir.absolutePath
                 env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
                 env["HOME"] = "/root"
@@ -244,11 +257,10 @@ SSHCFG
      * 在 IO 线程调用（阻塞等待）。rootfs 未就绪返回 false。
      */
     fun applySshPassword(id: String, password: String): Boolean {
-        val proot = ensureProot()
-        if (proot.isEmpty()) return false
+        val rt = prootRuntime() ?: return false
+        val proot = rt.exe.absolutePath
         val rootfs = rootfsDir(id)
         if (!File(rootfs, "bin").exists()) return false
-        val pdir = prootDir().absolutePath
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
         val script = """
             echo "root:${'$'}ROOTPW" | chpasswd 2>/dev/null
@@ -265,8 +277,8 @@ SSHCFG
             ).apply {
                 val env = environment()
                 env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib"
-                env["PROOT_LOADER"] = "$pdir/loader"
-                env["PROOT_LOADER_32"] = "$pdir/loader32"
+                env["PROOT_LOADER"] = rt.loader.absolutePath
+                env["PROOT_LOADER_32"] = rt.loader32.absolutePath
                 env["PROOT_TMP_DIR"] = tmpDir.absolutePath
                 env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
                 env["HOME"] = "/root"
@@ -345,11 +357,10 @@ SSHCFG
 
     /** 容器内更新包索引：deb=apt-get update，apk=apk update。best-effort（离线/超时返回 false）。 */
     fun quickUpdate(id: String): Boolean {
-        val proot = ensureProot()
-        if (proot.isEmpty()) return false
+        val rt = prootRuntime() ?: return false
+        val proot = rt.exe.absolutePath
         val rootfs = rootfsDir(id)
         if (!File(rootfs, "bin").exists()) return false
-        val pdir = prootDir().absolutePath
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
         // 只刷新包索引（依赖你在终端里手动 apt-get install）；best-effort
         val cmd = if (id == "debian" || id == "ubuntu") "apt-get update -y" else "apk update"
@@ -362,8 +373,8 @@ SSHCFG
             ).apply {
                 val env = environment()
                 env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib"
-                env["PROOT_LOADER"] = "$pdir/loader"
-                env["PROOT_LOADER_32"] = "$pdir/loader32"
+                env["PROOT_LOADER"] = rt.loader.absolutePath
+                env["PROOT_LOADER_32"] = rt.loader32.absolutePath
                 env["PROOT_TMP_DIR"] = tmpDir.absolutePath
                 env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
                 env["HOME"] = "/root"
@@ -384,13 +395,12 @@ SSHCFG
      */
     fun ensureFakeroot(id: String): Boolean {
         if (id != "debian" && id != "ubuntu") return true
-        val proot = ensureProot()
-        if (proot.isEmpty()) return false
+        val rt = prootRuntime() ?: return false
+        val proot = rt.exe.absolutePath
         val rootfs = rootfsDir(id)
         if (!File(rootfs, "bin").exists()) return false
         if (File(rootfs, ".qiyu-fakeroot-ok").exists()) return true
         installCaBundle(id)
-        val pdir = prootDir().absolutePath
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
         val script = """
             set -e
@@ -426,8 +436,8 @@ SSHCFG
             ).apply {
                 val env = environment()
                 env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib"
-                env["PROOT_LOADER"] = "$pdir/loader"
-                env["PROOT_LOADER_32"] = "$pdir/loader32"
+                env["PROOT_LOADER"] = rt.loader.absolutePath
+                env["PROOT_LOADER_32"] = rt.loader32.absolutePath
                 env["PROOT_TMP_DIR"] = tmpDir.absolutePath
                 env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
                 env["HOME"] = "/root"
@@ -447,10 +457,10 @@ SSHCFG
 
     /** 供真 PTY 终端（com.termux TerminalSession）调用：proot 可执行路径 + 参数 + 环境。 */
     fun ptyCommand(id: String): Triple<String, Array<String>, Array<String>> {
-        val proot = ensureProot()
+        val rt = prootRuntime() ?: return Triple("", arrayOf(), arrayOf())
+        val proot = rt.exe.absolutePath
         installCaBundle(id)
         val rootfs = rootfsDir(id).absolutePath
-        val pdir = prootDir().absolutePath
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
         val args = arrayOf(
             "-0", "-r", rootfs,
@@ -460,8 +470,8 @@ SSHCFG
         )
         val env = arrayOf(
             "LD_LIBRARY_PATH=/system/lib64:/system/lib",
-            "PROOT_LOADER=$pdir/loader",
-            "PROOT_LOADER_32=$pdir/loader32",
+            "PROOT_LOADER=" + rt.loader.absolutePath,
+            "PROOT_LOADER_32=" + rt.loader32.absolutePath,
             "PROOT_TMP_DIR=$tmpDir",
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "HOME=/root",

@@ -55,6 +55,13 @@ android {
     buildFeatures {
         compose = true
     }
+    // proot/libproot-loader 以 .so 放 jniLibs，需解压到 nativeLibraryDir（App 内唯一可 execve 的位置，
+    // filesDir 下 targetSdk29+ 被 W^X 拒 exec；proot be-root 的 uid 伪装也依赖 loader 在此正常 exec）。
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
 }
 
 dependencies {
