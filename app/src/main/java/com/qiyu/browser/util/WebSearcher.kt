@@ -183,8 +183,10 @@ class WebSearcher(@Suppress("UNUSED_PARAMETER") context: Context) {
         var s = html
         s = s.replace(Regex("(?is)<script.*?</script>"), " ")
         s = s.replace(Regex("(?is)<style.*?</style>"), " ")
+        s = s.replace(Regex("(?is)<link[^>]*>"), " ")
+        s = s.replace(Regex("(?is)<meta[^>]*>"), " ")
         s = s.replace(Regex("(?is)<(br|/p|/div|/li|/tr|/h[1-6]|/article|/section)[^>]*>"), "\n")
-        s = s.replace(Regex("(?s)<[^>]+>"), " ")
+        s = s.replace(Regex("(?s)<[^>]*>"), " ")
         s = s.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&#x27;", "'")
         val out = ArrayList<String>(); var total = 0
         for (line in s.split(Regex("\\n+"))) {

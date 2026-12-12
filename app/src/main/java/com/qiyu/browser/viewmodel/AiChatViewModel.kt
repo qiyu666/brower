@@ -241,39 +241,48 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         _error.value = null
         _searching.value = true
         scope.launch {
-            // 1) AI 先想：把用户问题转成简洁搜索词（失败退回原问句）
-            val query = runCatching {
-                val plan = listOf(
-                    ChatMessage("system", "你是搜索助手。把用户的问题转成一条简洁、能搜到答案的搜索关键词或短语（尽量短）。只输出关键词本身，不要解释、不要引号、不要换行。"),
+            // 1) AI 先想：输出一条中性搜索词 + 若干“应直接打开的网页 URL”（如 GitHub/Gitee 主页）
+            //    对「某平台上的某账号是谁」这类，直接抓主页（github.com/xxx）比关键词搜索准得多（小众账号搜索常搜到无关的查询类站）。
+            val planOut = runCatching {
+                AiClient.chatOnce(p.baseUrl, p.apiKey, p.model, listOf(
+                    ChatMessage("system", "你是联网助手。分析用户问题后，严格按以下格式输出（只输出这些行，不要解释、引号、多余文字）：\n"
+                        + "SEARCH: 一条简洁中性的搜索关键词（只放人名/平台/主题，不要加“是谁/真实身份/查询/号码”这类意图词，避免搜到无关的查询类网站）\n"
+                        + "URL: 一个你认为应直接打开读取的网页 URL（如 GitHub/Gitee/官网/维基的对应主页），可写多行、每行一个；没有就省略 URL 行\n"
+                        + "示例：\nSEARCH: qiyu666 github\nURL: https://github.com/qiyu666\nURL: https://gitee.com/qiyu1373"),
                     ChatMessage("user", q)
-                )
-                AiClient.chatOnce(p.baseUrl, p.apiKey, p.model, plan).trim().trim('"', ' ').take(80).ifBlank { q }
-            }.getOrDefault(q)
-            // 2) 用 AI 给的词搜索
+                )).ifBlank { "" }
+            }.getOrDefault("")
+            val lines = planOut.lines()
+            val keyword = lines.firstOrNull { it.trimStart().startsWith("SEARCH:") }
+                ?.substringAfter("SEARCH:").trim().ifBlank { q } ?: q
+            val directUrls = lines.map { it.trimStart() }.filter { it.startsWith("URL:") }
+                .map { it.substringAfter("URL:").trim() }.filter { it.startsWith("http") }.distinct().take(4)
+            // 2) 搜索关键词 + 直接抓 directUrls（优先）与搜索结果页，一起喂模型
             val engine = settings.config.value.searchEngine
-            searcher.search(query, engine, 6) { hits ->
-                val urls = hits.take(3).map { it.url }.distinct()
+            searcher.search(keyword, engine, 6) { hits ->
+                val urls = (directUrls + hits.take(3).map { it.url }).distinct().take(5)
                 if (urls.isNotEmpty()) {
-                    searcher.readPages(urls) { paras ->
-                        scope.launch { _searching.value = false; send(q, image, buildWebPrompt(q, query, hits, paras, searcher.lastDebug)) }
+                    searcher.readPages(urls, 3) { paras ->
+                        scope.launch { _searching.value = false; send(q, image, buildWebPrompt(q, keyword, hits, paras, searcher.lastDebug, directUrls)) }
                     }
                 } else {
-                    scope.launch { _searching.value = false; send(q, image, buildWebPrompt(q, query, hits, emptyList(), searcher.lastDebug)) }
+                    scope.launch { _searching.value = false; send(q, image, buildWebPrompt(q, keyword, hits, emptyList(), searcher.lastDebug, directUrls)) }
                 }
             }
         }
     }
 
-    private fun buildWebPrompt(q: String, query: String, hits: List<WebSearcher.Hit>, paras: List<String>, debug: String): String {
+    private fun buildWebPrompt(q: String, query: String, hits: List<WebSearcher.Hit>, paras: List<String>, debug: String, directUrls: List<String>): String {
         val sb = StringBuilder()
         sb.append("【系统已联网】\n")
         sb.append("搜索词: ").append(query).append('\n')
+        if (directUrls.isNotEmpty()) { sb.append("直接抓取的网页主页: ").append(directUrls.joinToString("、")).append("\n") }
         sb.append("搜索结果（引用用 [S#]）：\n")
         if (hits.isEmpty()) { sb.append("（本次搜索未取到结果；诊断: ").append(debug).append("）\n") }
         hits.forEachIndexed { i, h -> sb.append("[S").append(i + 1).append("] ").append(h.title).append(" <").append(h.url).append(">")
             .append(if (h.snippet.isNotBlank()) " ｜ " + h.snippet.take(200) else "").append('\n') }
         if (paras.isNotEmpty()) {
-            sb.append("网页正文（前 3 条结果页，引用用 [P#]）：\n")
+            sb.append("网页正文（含直接抓取的主页，引用用 [P#]）：\n")
             paras.forEachIndexed { i, pr -> sb.append("[P").append(i + 1).append("] ").append(pr).append('\n') }
         }
         sb.append("【用户问题】").append(q)
