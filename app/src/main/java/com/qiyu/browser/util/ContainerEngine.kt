@@ -156,7 +156,7 @@ class ContainerEngine(context: Context) {
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
         return try {
             ProcessBuilder(
-                proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
+                proot, "-0", "--change-id=0:0", "--kill-on-exit", "-r", rootfs.absolutePath,
                 "-b", "/dev", "-b", "/proc", "-b", "/sys",
                 "-w", "/", "--link2symlink", "/bin/sh"
             ).apply {
@@ -220,7 +220,7 @@ SSHCFG
         """.trimIndent()
         return try {
             ProcessBuilder(
-                proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
+                proot, "-0", "--change-id=0:0", "--kill-on-exit", "-r", rootfs.absolutePath,
                 "-b", "/dev", "-b", "/proc", "-b", "/sys",
                 "-w", "/", "--link2symlink",
                 "/bin/sh", "-c", script
@@ -259,7 +259,7 @@ SSHCFG
         """.trimIndent()
         return try {
             val p = ProcessBuilder(
-                proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
+                proot, "-0", "--change-id=0:0", "--kill-on-exit", "-r", rootfs.absolutePath,
                 "-b", "/dev", "-b", "/proc", "-b", "/sys",
                 "-w", "/", "--link2symlink",
                 "/bin/sh", "-c", script
@@ -357,7 +357,7 @@ SSHCFG
         val cmd = if (id == "debian" || id == "ubuntu") "apt-get update -y" else "apk update"
         return try {
             val p = ProcessBuilder(
-                proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
+                proot, "-0", "--change-id=0:0", "--kill-on-exit", "-r", rootfs.absolutePath,
                 "-b", "/dev", "-b", "/proc", "-b", "/sys",
                 "-w", "/", "--link2symlink",
                 "/bin/sh", "-c", cmd
@@ -387,7 +387,7 @@ SSHCFG
         val pdir = prootDir().absolutePath
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
         val args = arrayOf(
-            "-0", "-r", rootfs,
+            "-0", "--change-id=0:0", "-r", rootfs,
             "-b", "/dev", "-b", "/proc", "-b", "/sys",
             "-w", "/", "--link2symlink",
             "/bin/sh", "-l",
