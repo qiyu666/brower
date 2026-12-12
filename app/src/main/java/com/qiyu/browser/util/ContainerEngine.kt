@@ -50,7 +50,7 @@ class ContainerEngine(context: Context) {
      * 故把 Termux 的 proot + loader + 运行库从 assets 解压到 filesDir 后直接执行。
      * （Termux fork 带 seccomp SIGSYS 处理器，不会被 Android seccomp 杀掉）
      */
-    private val prootFiles = arrayOf("proot", "loader", "loader32", "libtalloc.so.2", "libandroid-shmem.so")
+    private val prootFiles = arrayOf("proot", "loader", "loader32")
 
     private fun prootDir(): File = File(app.filesDir, "container/proot")
 
@@ -156,16 +156,15 @@ class ContainerEngine(context: Context) {
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
         return try {
             ProcessBuilder(
-                proot, "-0", "--change-id=0:0", "--kill-on-exit", "-r", rootfs.absolutePath,
-                "-b", "/dev", "-b", "/proc", "-b", "/sys",
+                proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
+                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
                 "-w", "/", "--link2symlink", "/bin/sh"
             ).apply {
                 val env = environment()
-                env["LD_LIBRARY_PATH"] = pdir
+                env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib"
                 env["PROOT_LOADER"] = "$pdir/loader"
                 env["PROOT_LOADER_32"] = "$pdir/loader32"
                 env["PROOT_TMP_DIR"] = tmpDir.absolutePath
-                env["PROOT_NO_SECCOMP"] = "1"
                 env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
                 env["HOME"] = "/root"
             }.start()
@@ -220,17 +219,16 @@ SSHCFG
         """.trimIndent()
         return try {
             ProcessBuilder(
-                proot, "-0", "--change-id=0:0", "--kill-on-exit", "-r", rootfs.absolutePath,
-                "-b", "/dev", "-b", "/proc", "-b", "/sys",
+                proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
+                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
                 "-w", "/", "--link2symlink",
                 "/bin/sh", "-c", script
             ).apply {
                 val env = environment()
-                env["LD_LIBRARY_PATH"] = pdir
+                env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib"
                 env["PROOT_LOADER"] = "$pdir/loader"
                 env["PROOT_LOADER_32"] = "$pdir/loader32"
                 env["PROOT_TMP_DIR"] = tmpDir.absolutePath
-                env["PROOT_NO_SECCOMP"] = "1"
                 env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
                 env["HOME"] = "/root"
                 redirectErrorStream(true)
@@ -259,17 +257,16 @@ SSHCFG
         """.trimIndent()
         return try {
             val p = ProcessBuilder(
-                proot, "-0", "--change-id=0:0", "--kill-on-exit", "-r", rootfs.absolutePath,
-                "-b", "/dev", "-b", "/proc", "-b", "/sys",
+                proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
+                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
                 "-w", "/", "--link2symlink",
                 "/bin/sh", "-c", script
             ).apply {
                 val env = environment()
-                env["LD_LIBRARY_PATH"] = pdir
+                env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib"
                 env["PROOT_LOADER"] = "$pdir/loader"
                 env["PROOT_LOADER_32"] = "$pdir/loader32"
                 env["PROOT_TMP_DIR"] = tmpDir.absolutePath
-                env["PROOT_NO_SECCOMP"] = "1"
                 env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
                 env["HOME"] = "/root"
                 env["ROOTPW"] = password
@@ -357,17 +354,16 @@ SSHCFG
         val cmd = if (id == "debian" || id == "ubuntu") "apt-get update -y" else "apk update"
         return try {
             val p = ProcessBuilder(
-                proot, "-0", "--change-id=0:0", "--kill-on-exit", "-r", rootfs.absolutePath,
-                "-b", "/dev", "-b", "/proc", "-b", "/sys",
+                proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
+                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
                 "-w", "/", "--link2symlink",
                 "/bin/sh", "-c", cmd
             ).apply {
                 val env = environment()
-                env["LD_LIBRARY_PATH"] = pdir
+                env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib"
                 env["PROOT_LOADER"] = "$pdir/loader"
                 env["PROOT_LOADER_32"] = "$pdir/loader32"
                 env["PROOT_TMP_DIR"] = tmpDir.absolutePath
-                env["PROOT_NO_SECCOMP"] = "1"
                 env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
                 env["HOME"] = "/root"
                 env["SSL_CERT_FILE"] = "/etc/ssl/certs/ca-bundle.crt"
@@ -387,17 +383,16 @@ SSHCFG
         val pdir = prootDir().absolutePath
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
         val args = arrayOf(
-            "-0", "--change-id=0:0", "-r", rootfs,
-            "-b", "/dev", "-b", "/proc", "-b", "/sys",
+            "-0", "-r", rootfs,
+            "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
             "-w", "/", "--link2symlink",
             "/bin/sh", "-l",
         )
         val env = arrayOf(
-            "LD_LIBRARY_PATH=$pdir",
+            "LD_LIBRARY_PATH=/system/lib64:/system/lib",
             "PROOT_LOADER=$pdir/loader",
             "PROOT_LOADER_32=$pdir/loader32",
             "PROOT_TMP_DIR=$tmpDir",
-            "PROOT_NO_SECCOMP=1",
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "HOME=/root",
             "USER=root",
