@@ -26,6 +26,8 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -60,6 +62,10 @@ fun ProviderScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
     var openId by remember { mutableStateOf<Long?>(null) }   // null=列表；-1=新增；否则=某供应商详情
     val editing = if (openId == null || openId == -1L) null else providers.find { it.id == openId }
     val scope = rememberCoroutineScope()
+    // 批量删除
+    var selectionMode by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var confirmDelete by remember { mutableStateOf<List<Long>?>(null) }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Row(
@@ -77,13 +83,35 @@ fun ProviderScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurface
             )
             if (openId == null) {
-                IconButton(onClick = { openId = -1L }) {
-                    Icon(Icons.Filled.Add, AppStrings.t("ai_add_provider"), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                if (selectionMode) {
+                    TextButton(onClick = { if (selected.isNotEmpty()) confirmDelete = selected.toList() }) {
+                        Text(
+                            if (selected.isEmpty()) AppStrings.t("ai_delete_selected")
+                            else AppStrings.t("ai_delete_selected") + "(${selected.size})",
+                            color = Color(0xFFE57373),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    TextButton(onClick = { selectionMode = false; selected = emptySet() }) {
+                        Text(AppStrings.t("ai_batch_done"), style = MaterialTheme.typography.bodyMedium)
+                    }
+                } else {
+                    TextButton(onClick = { selectionMode = true; selected = emptySet() }) {
+                        Text(AppStrings.t("ai_batch_manage"), style = MaterialTheme.typography.bodyMedium)
+                    }
+                    IconButton(onClick = { openId = -1L }) {
+                        Icon(Icons.Filled.Add, AppStrings.t("ai_add_provider"), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                    }
                 }
             }
         }
         if (openId == null) {
-            ProviderListView(providers, activeId, onOpen = { openId = it }, onActivate = { viewModel.activateProvider(it) })
+            ProviderListView(
+                providers, activeId, selectionMode, selected,
+                onOpen = { openId = it },
+                onToggleSelect = { selected = if (it in selected) selected - it else selected + it },
+                onActivate = { viewModel.activateProvider(it) }
+            )
         } else {
             ProviderDetailView(
                 existing = editing,
@@ -94,6 +122,20 @@ fun ProviderScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                 onActivate = { viewModel.activateProvider(it) }
             )
         }
+        confirmDelete?.let { ids ->
+            AlertDialog(
+                onDismissRequest = { confirmDelete = null },
+                title = { Text("${AppStrings.t("ai_delete_selected")}（${ids.size}）") },
+                text = { Text(AppStrings.t("ai_batch_delete_confirm")) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmDelete = null; selected = emptySet(); selectionMode = false
+                        scope.launch { ids.forEach { viewModel.deleteProvider(it) } }
+                    }) { Text("删除", color = Color(0xFFE57373)) }
+                },
+                dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text(AppStrings.t("ai_batch_done")) } }
+            )
+        }
     }
 }
 
@@ -101,7 +143,10 @@ fun ProviderScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
 private fun ProviderListView(
     providers: List<ModelProvider>,
     activeId: Long,
+    selectionMode: Boolean,
+    selected: Set<Long>,
     onOpen: (Long) -> Unit,
+    onToggleSelect: (Long) -> Unit,
     onActivate: (Long) -> Unit
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -109,13 +154,14 @@ private fun ProviderListView(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onOpen(p.id) }
+                    .clickable { if (selectionMode) onToggleSelect(p.id) else onOpen(p.id) }
                     .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
                     .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Avatar(p.name.ifBlank { p.baseUrl })
                 Spacer(Modifier.width(12.dp))
+                if (selectionMode) Checkbox(checked = p.id in selected, onCheckedChange = { onToggleSelect(p.id) })
                 Column(Modifier.weight(1f)) {
                     Text(p.name.ifBlank { p.baseUrl }, style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -127,9 +173,11 @@ private fun ProviderListView(
                         maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (p.id == activeId) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary)
-                IconButton(onClick = { onActivate(p.id) }) {
-                    Icon(Icons.Filled.Key, AppStrings.t("ai_active"), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
+                if (!selectionMode) {
+                    if (p.id == activeId) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary)
+                    IconButton(onClick = { onActivate(p.id) }) {
+                        Icon(Icons.Filled.Key, AppStrings.t("ai_active"), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))
