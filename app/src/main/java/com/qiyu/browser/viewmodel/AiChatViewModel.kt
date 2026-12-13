@@ -188,8 +188,19 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 val last = base.last()
                 base.dropLast(1) + ChatMessage(last.role, last.content, image)
             } else base
-            val reqFinal = if (context.isNotBlank()) listOf(ChatMessage("system", context)) + req else req
-            val reasoningBuilder = StringBuilder(context)
+            val userUrls = extractUrls(t)
+            var ctxReq = context
+            if (userUrls.isNotEmpty()) {
+                _streamingReasoning.value = (if (context.isNotBlank()) context + "\n" else "") + "🔗 访问指定网页: " + userUrls.joinToString("、")
+                val paras = runCatching { searcher.readPagesSuspend(userUrls, 4) }.getOrDefault(emptyList())
+                ctxReq = buildString {
+                    if (context.isNotBlank()) { append(context); append('\n') }
+                    append("用户指定访问的网页正文：\n")
+                    append(paras.joinToString("\n"))
+                }
+            }
+            val reqFinal = if (ctxReq.isNotBlank()) listOf(ChatMessage("system", ctxReq)) + req else req
+            val reasoningBuilder = StringBuilder(ctxReq)
             var upTokens = 0; var ucTokens = 0; var utTokens = 0; var ucCached = 0
             try {
                 val full = AiClient.streamChat(
@@ -253,17 +264,17 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val msgs = mutableListOf(ChatMessage("system", agentProtocol(q)), ChatMessage("user", q))
                 if (image != null) msgs.add(ChatMessage("user", "", image))
-                // 基础联网（保证有“搜索结果”）：不靠模型自觉，先强制搜一次 + 读前 2 条喂给模型；模型在循环里可再深挖
+                // 基础联网（保证有“搜索结果”）：不靠模型自觉，先强制搜一次 + 读前 2 条喂给模型；用户指定的网址优先抓取
+                val userUrls = extractUrls(q)
+                if (userUrls.isNotEmpty()) thinking.append("🔗 指定访问: ${userUrls.joinToString("、")}\n")
                 val baseHits = runCatching { searcher.searchSuspend(q, settings.config.value.searchEngine, 6) }.getOrDefault(emptyList())
-                if (baseHits.isNotEmpty()) {
-                    thinking.append("🔍 搜索: 「$q」→ ${baseHits.size} 条结果\n")
-                    val topUrls = baseHits.take(2).map { it.url }.distinct()
-                    val baseParas = runCatching { searcher.readPagesSuspend(topUrls, 4) }.getOrDefault(emptyList())
-                    if (topUrls.isNotEmpty()) thinking.append("📄 读取: ${topUrls.joinToString("、")}\n")
-                    msgs.add(ChatMessage("assistant", "我已联网搜索并读取了相关页面。"))
+                thinking.append("🔍 搜索: 「$q」→ ${if (baseHits.isEmpty()) "无结果（诊断: ${searcher.lastDebug}）" else "${baseHits.size} 条结果"}\n")
+                val readUrls = (userUrls + baseHits.take(2).map { it.url }).distinct().take(4)
+                if (readUrls.isNotEmpty()) {
+                    val baseParas = runCatching { searcher.readPagesSuspend(readUrls, 4) }.getOrDefault(emptyList())
+                    thinking.append("📄 读取: ${readUrls.joinToString("、")}\n")
+                    msgs.add(ChatMessage("assistant", "我已访问指定网页并搜索了相关内容。"))
                     msgs.add(ChatMessage("user", "自动联网结果（可继续用 [TOOL] 深挖，或基于此直接作答）：\n" + agentMaterial(q, baseHits, baseParas)))
-                } else {
-                    thinking.append("🔍 搜索: 「$q」→ 无结果（诊断: ${searcher.lastDebug}）\n")
                 }
                 var answered = false
                 for (round in 1..AGENT_MAX_ROUNDS) {
@@ -399,6 +410,13 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         }
         return sb.toString()
     }
+
+    /** 从文本里抽取 http(s) 网址（用户指定要访问的站点）。 */
+    private fun extractUrls(s: String): List<String> =
+        Regex("https?://\\S+").findAll(s).map { it.value }
+            .map { it.trimEnd(',', '.', ')', '>', '」', '】', '。', '，') }
+            .filter { it.length > 8 }
+            .distinct().toList()
 
     fun stop() {
         job?.cancel()
