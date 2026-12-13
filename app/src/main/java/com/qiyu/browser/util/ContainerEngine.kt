@@ -41,6 +41,9 @@ class ContainerEngine(context: Context) {
 
     private fun rootfsDir(id: String) = File(app.noBackupFilesDir, "container/$id")
 
+    /** 保留某发行版 rootfs 的 tar.gz（创建多容器时用“重新解包”重建，最可靠）。 */
+    fun rootfsTar(id: String) = File(app.noBackupFilesDir, "container/rootfs-$id.tar.gz")
+
     /** 容器实例键（container/ 下的目录名）对应的发行版类型：基础="debian"，副本="debian-2" → 都是 "debian"。 */
     private fun distroTypeOf(key: String): String = key.replace(Regex("-\\d+$"), "").ifEmpty { key }
     private fun isDebType(key: String): Boolean = distroTypeOf(key) in setOf("debian", "ubuntu")
@@ -237,9 +240,8 @@ class ContainerEngine(context: Context) {
     /** 下载 + 解压某发行版 rootfs。onProgress 0..100（IO 线程回调，调用方需切主线程更新 UI）。返回是否成功。 */
     suspend fun downloadAndExtract(info: DistroInfo, onProgress: (Int) -> Unit): Boolean =
         withContext(Dispatchers.IO) {
-            val dlDir = File(app.filesDir, "container")
-            dlDir.mkdirs()
-            val tgz = File(dlDir, "dl-" + info.id + ".tar.gz")
+            val tgzDir = File(app.noBackupFilesDir, "container").apply { mkdirs() }
+            val tgz = File(tgzDir, "rootfs-" + info.id + ".tar.gz")
             var ok = false
             // 依次试各代理/直连，哪个能下下来用哪个
             for (prefix in proxyPrefixes) {
@@ -273,7 +275,6 @@ class ContainerEngine(context: Context) {
                     val dest = rootfsDir(info.id)
                     dest.deleteRecursively()
                     extractTarGz(tgz, dest)
-                    tgz.delete()
                     ok = File(dest, "bin").exists()
                     installNoaudit(dest)
                     installCaBundle(info.id)
