@@ -342,7 +342,10 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                     val urls = (args.optJSONArray("urls") ?: JSONArray()).map { it.toString() }
                         .ifEmpty { listOf(args.optString("url")).filter { it.isNotBlank() } }
                     if (urls.isEmpty()) "（web_read 缺 url）"
-                    else searcher.readPagesSuspend(urls, 4).takeIf { it.isNotEmpty() } ?: "（抓取为空，可能被反爬/需登录）"
+                    else {
+                        val paras = searcher.readPagesSuspend(urls, 4)
+                        if (paras.isEmpty()) "（抓取为空，可能被反爬/需登录）" else paras.joinToString("\n")
+                    }
                 }
                 else -> "未知工具"
             }
