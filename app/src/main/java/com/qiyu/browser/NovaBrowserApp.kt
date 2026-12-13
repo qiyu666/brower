@@ -34,6 +34,15 @@ conversationRepository = ConversationRepository(database.conversationDao())
         installCrashHandler()
     }
 
+    /** 崩溃日志里动态读取真实应用名/版本（不再写死“1.5/versionCode 6”）。 */
+    private fun appVersionDesc(): String = runCatching {
+        val pm = packageManager
+        val label = pm.getApplicationLabel(getApplicationInfo(), 0).toString()
+        val pi = pm.getPackageInfo(packageName, 0)
+        val vc = if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else pi.versionCode.toLong()
+        "$label ${pi.versionName} (versionCode $vc)"
+    }.getOrDefault("版本未知")
+
     /**
      * 崩溃兜底：把完整堆栈通过启动 Intent 带到新进程（MainActivity 会复制到剪贴板），
      * 同时落盘 crash.log；然后交还系统处理让进程结束。
@@ -49,7 +58,7 @@ conversationRepository = ConversationRepository(database.conversationDao())
                     .append(Build.MODEL).append('\n')
                 sb.append("Android：API ").append(Build.VERSION.SDK_INT)
                     .append(' ').append(Build.VERSION.RELEASE).append('\n')
-                sb.append("应用：Qiyu Browser 1.5 (versionCode 6)\n")
+                sb.append("应用：").append(appVersionDesc()).append('\n')
                 val log = sb.toString()
                 try {
                     java.io.FileOutputStream(File(getExternalFilesDir(null), "crash.log"))
