@@ -37,7 +37,7 @@ conversationRepository = ConversationRepository(database.conversationDao())
     /** 崩溃日志里动态读取真实应用名/版本（不再写死“1.5/versionCode 6”）。 */
     private fun appVersionDesc(): String = runCatching {
         val pm = packageManager
-        val label = pm.getApplicationLabel(getApplicationInfo(), 0).toString()
+        val label = pm.getApplicationLabel(getApplicationInfo()).toString()
         val pi = pm.getPackageInfo(packageName, 0)
         val vc = if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else pi.versionCode.toLong()
         "$label ${pi.versionName} (versionCode $vc)"
