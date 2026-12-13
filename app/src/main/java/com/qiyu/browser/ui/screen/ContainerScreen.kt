@@ -70,7 +70,7 @@ fun ContainerScreen(onBack: () -> Unit) {
     LaunchedEffect(Unit) { tick++ }
 
     // 进入某容器实例（key = 容器目录名；基础=d.id，副本=d.id-N）
-    val enterInstance: (ContainerEngine.DistroInfo, String) -> Unit = { d, key ->
+    fun enterInstance(d: ContainerEngine.DistroInfo, key: String) {
         ssh?.close(); ssh = null
         pty?.finish(); pty = null
         active = (d, key)
@@ -80,12 +80,12 @@ fun ContainerScreen(onBack: () -> Unit) {
         pty = pt
         seq++
     }
-    val deleteInstance: (String) -> Unit = { key ->
+    fun deleteInstance(key: String) {
         engine.deleteInstance(key)
         if (active?.second == key) { pty?.finish(); pty = null; active = null }
         tick++
     }
-    val createOne: (ContainerEngine.DistroInfo) -> Unit = { d ->
+    fun createOne(d: ContainerEngine.DistroInfo) {
         creating = true
         scope.launch {
             runCatching { engine.createInstance(d) { p -> main.post { progress = p } } }
@@ -229,6 +229,27 @@ fun ContainerScreen(onBack: () -> Unit) {
                 }
             }
         }
+        }
+    }
+    if (createFor != null) {
+        val d = createFor!!
+        val baseBytes = engine.instanceSize(d.id)
+        Dialog(onDismissRequest = { if (!creating) createFor = null }) {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.padding(24.dp).fillMaxWidth()
+            ) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("新建容器", style = MaterialTheme.typography.titleMedium)
+                    Text("会复制整个 rootfs 为一个独立容器，额外占用约 ${engine.humanSize(baseBytes)}（按当前基础容器实际大小）。确定创建？",
+                        style = MaterialTheme.typography.bodyMedium)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { if (!creating) createFor = null }) { Text("取消") }
+                        Button(onClick = { createOne(d) }, enabled = !creating) { Text(if (creating) "创建中…" else "创建") }
+                    }
+                }
+            }
         }
     }
 }
