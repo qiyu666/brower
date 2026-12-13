@@ -570,7 +570,8 @@ private fun ThinkingBlock(reasoning: String, defaultExpanded: Boolean = false) {
 private fun AssistantBubble(content: String, reasoning: String? = null, cites: List<Pair<Int, String>> = emptyList()) {
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalAlignment = Alignment.Start) {
         if (!reasoning.isNullOrBlank()) {
-            ThinkingBlock(reasoning)
+            // agent 联网工具步骤（🔍搜索/📄读取）默认展开，免得看不到“思考过程”
+            ThinkingBlock(reasoning, defaultExpanded = reasoning.contains("🔍") || reasoning.contains("📄"))
             Spacer(Modifier.height(6.dp))
         }
         Column(
