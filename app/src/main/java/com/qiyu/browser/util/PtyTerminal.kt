@@ -14,7 +14,7 @@ import com.termux.view.TerminalViewClient
  * 把 proot shell 跑在真·伪终端（PTY）上（用 Termux 终端库的 native openpty）。
  * 这样容器里的命令有真 tty：apt 能正常问 [Y/n]、nano 能全屏、可交互。
  */
-class PtyTerminal(private val ctx: Context, distro: ContainerEngine.DistroInfo) {
+class PtyTerminal(private val ctx: Context, instanceKey: String) {
     private val engine = ContainerEngine(ctx)
     private val main = Handler(Looper.getMainLooper())
 
@@ -77,7 +77,7 @@ class PtyTerminal(private val ctx: Context, distro: ContainerEngine.DistroInfo) 
         override fun logStackTrace(tag: String, e: Exception) {}
     }
 
-    private val pc = engine.ptyCommand(distro.id)
+    private val pc = engine.ptyCommand(instanceKey)
 
     val session: TerminalSession = TerminalSession(pc.first, "/", pc.second, pc.third, 100, sessionClient)
 

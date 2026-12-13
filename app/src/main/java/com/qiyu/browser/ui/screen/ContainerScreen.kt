@@ -23,7 +23,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.wrapContentSize
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontFamily
@@ -31,6 +33,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
 import com.qiyu.browser.util.AppStrings
 import com.qiyu.browser.util.ContainerEngine
 import com.qiyu.browser.util.PtyTerminal
@@ -54,15 +57,43 @@ fun ContainerScreen(onBack: () -> Unit) {
 
     var downloading by remember { mutableStateOf<String?>(null) }
     var progress by remember { mutableStateOf(0) }
-    var active by remember { mutableStateOf<ContainerEngine.DistroInfo?>(null) }
+    var active by remember { mutableStateOf<Pair<ContainerEngine.DistroInfo, String>?>(null) }
     var pty by remember { mutableStateOf<PtyTerminal?>(null) }
     var ssh by remember { mutableStateOf<SshContainer?>(null) }
     var sshBusy by remember { mutableStateOf(false) }
     var cmd by remember { mutableStateOf("") }
     var seq by remember { mutableIntStateOf(0) }
     var tick by remember { mutableIntStateOf(0) }
+    var createFor by remember { mutableStateOf<ContainerEngine.DistroInfo?>(null) }
+    var creating by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { tick++ }
+
+    // 进入某容器实例（key = 容器目录名；基础=d.id，副本=d.id-N）
+    val enterInstance: (ContainerEngine.DistroInfo, String) -> Unit = { d, key ->
+        ssh?.close(); ssh = null
+        pty?.finish(); pty = null
+        active = (d, key)
+        scope.launch { engine.ensureFakerootAsync(key); engine.provisionSystemEtcAsync(key) }
+        val pt = PtyTerminal(context, key)
+        pt.onShellFinished = { pty = null; active = null }
+        pty = pt
+        seq++
+    }
+    val deleteInstance: (String) -> Unit = { key ->
+        engine.deleteInstance(key)
+        if (active?.second == key) { pty?.finish(); pty = null; active = null }
+        tick++
+    }
+    val createOne: (ContainerEngine.DistroInfo) -> Unit = { d ->
+        creating = true
+        scope.launch {
+            runCatching { engine.createInstance(d) { p -> main.post { progress = p } } }
+            creating = false
+            createFor = null
+            tick++
+        }
+    }
 
     Column(
         Modifier
@@ -162,16 +193,19 @@ fun ContainerScreen(onBack: () -> Unit) {
                     }
                 }
                 items(engine.distros) { d ->
-                    val ready = engine.isReady(d.id)
-                    val isDl = downloading == d.id
-                    ContainerRow(
-                        title = AppStrings.t(d.labelKey),
-                        sizeNote = AppStrings.t(d.sizeKey),
-                        ready = ready,
-                        isDl = isDl,
+                    val instances = engine.instancesOf(d)
+                    val baseReady = instances.isNotEmpty() && engine.isReady(d.id)
+                    val activeKey = active?.let { if (it.first.id == d.id) it.second else null }
+                    DistroCard(
+                        distro = d,
+                        instances = instances,
+                        activeKey = activeKey,
+                        isDl = downloading == d.id,
                         progress = progress,
+                        baseReady = baseReady,
+                        creating = creating,
                         onDownload = {
-                            if (isDl || ready) return@ContainerRow
+                            if (downloading == d.id || baseReady) return
                             scope.launch {
                                 downloading = d.id
                                 progress = 0
@@ -180,23 +214,9 @@ fun ContainerScreen(onBack: () -> Unit) {
                                 if (ok) tick++
                             }
                         },
-                        onEnter = {
-                            ssh?.close(); ssh = null
-                            pty?.finish(); pty = null
-                            active = d
-                            // 后台补齐 fakeroot（给 apt/apt-get 套上，非 root 也能装包）+ 补 /etc 系统组（修 apt upgrade 卡 passwd）；已有则幂等跳过
-                            scope.launch { engine.ensureFakerootAsync(d.id); engine.provisionSystemEtcAsync(d.id) }
-                            val pt = PtyTerminal(context, d)
-                            // 真 PTY：直接 proot /bin/sh（不依赖 sshd/openssh），比 SSH 路径可靠（无装包/启动时序/进程被杀问题）
-                            pt.onShellFinished = { pty = null; active = null }
-                            // 点终端任意处弹软键盘（单触）；输入走下方隐藏 TextField + IME
-                            pty = pt
-                            seq++
-                        },
-                        onClear = {
-                            engine.deleteContainer(d.id)
-                            tick++
-                        }
+                        onEnter = { key -> enterInstance(d, key) },
+                        onDelete = { key -> deleteInstance(key) },
+                        onCreate = { createFor = d }
                     )
                 }
                 item {
@@ -214,43 +234,57 @@ fun ContainerScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun ContainerRow(
-    title: String,
-    sizeNote: String,
-    ready: Boolean,
+private fun DistroCard(
+    distro: ContainerEngine.DistroInfo,
+    instances: List<String>,
+    activeKey: String?,
     isDl: Boolean,
     progress: Int,
+    baseReady: Boolean,
+    creating: Boolean,
     onDownload: () -> Unit,
-    onEnter: () -> Unit,
-    onClear: () -> Unit
+    onEnter: (String) -> Unit,
+    onDelete: (String) -> Unit,
+    onCreate: () -> Unit
 ) {
     Card(
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                Text(sizeNote, style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-            }
-            when {
-                isDl -> {
-                    Text(
-                        AppStrings.t("container_downloading").replace("{p}", progress.toString()),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(AppStrings.t(distro.labelKey), style = MaterialTheme.typography.titleMedium)
+                    Text(AppStrings.t(distro.sizeKey), style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
                 }
-                ready -> {
-                    Row {
-                        TextButton(onClick = onEnter) { Text(AppStrings.t("container_enter")) }
-                        TextButton(onClick = onClear) { Text(AppStrings.t("container_clear")) }
+                when {
+                    isDl -> Text(AppStrings.t("container_downloading").replace("{p}", progress.toString()),
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    else -> Text("${instances.size} 个容器", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                }
+            }
+            if (!baseReady) {
+                TextButton(onClick = onDownload) { Text(AppStrings.t("container_download")) }
+            } else {
+                instances.forEachIndexed { i, key ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            Text("容器 #${i + 1}${if (i == 0) "（基础）" else ""}", style = MaterialTheme.typography.bodyMedium)
+                            if (key == activeKey) {
+                                Text("●", color = MaterialTheme.colorScheme.primary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.align(Alignment.TopEnd))
+                            }
+                        }
+                        TextButton(onClick = { onEnter(key) }) { Text(AppStrings.t("container_enter")) }
+                        TextButton(onClick = { onDelete(key) }) { Text("删") }
                     }
                 }
-                else -> {
-                    TextButton(onClick = onDownload) { Text(AppStrings.t("container_download")) }
+                TextButton(onClick = onCreate, enabled = !creating) {
+                    Text(if (creating) "创建中…" else "＋ 新建容器（多占一份空间）")
                 }
             }
         }

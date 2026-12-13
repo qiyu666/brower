@@ -41,9 +41,67 @@ class ContainerEngine(context: Context) {
 
     private fun rootfsDir(id: String) = File(app.noBackupFilesDir, "container/$id")
 
+    /** 容器实例键（container/ 下的目录名）对应的发行版类型：基础="debian"，副本="debian-2" → 都是 "debian"。 */
+    private fun distroTypeOf(key: String): String = key.replace(Regex("-\\d+$"), "").ifEmpty { key }
+    private fun isDebType(key: String): Boolean = distroTypeOf(key) in setOf("debian", "ubuntu")
+
     /** rootfs 已就绪（解出 /bin）即视为可用。 */
     fun isReady(id: String): Boolean = File(rootfsDir(id), "bin").exists()
     fun deleteContainer(id: String) { rootfsDir(id).deleteRecursively() }
+
+    // ---------- 单 rootfs 多容器（同一基础镜像可复制出多个独立实例）----------
+
+    /** 某发行版已有的容器实例键（基础 "debian" + 副本 "debian-2"…），基础在前。 */
+    fun instancesOf(d: DistroInfo): List<String> {
+        val dir = File(app.noBackupFilesDir, "container")
+        val out = ArrayList<String>()
+        dir.listFiles()?.forEach { f ->
+            if (!f.isDirectory) return@forEach
+            val n = f.name
+            when {
+                n == d.id -> out.add(n)
+                n.startsWith(d.id + "-") -> out.add(n)
+            }
+        }
+        return out.sortedWith(compareBy({ if (it == d.id) 0 else 1 }, { k -> k.removePrefix(d.id + "-").toIntOrNull() ?: 999 }))
+    }
+
+    /** 下一个可用实例键：无副本→基础，否则 → "<id>-<n+1>"。 */
+    fun nextInstanceKey(d: DistroInfo): String {
+        val n = instancesOf(d).size
+        return if (n == 0) d.id else "${d.id}-${n + 1}"
+    }
+
+    /** 复制基础 rootfs 为一个新的独立实例（会占用约一个基础镜像的额外空间）。IO 线程调用。返回新实例键。 */
+    suspend fun createInstance(d: DistroInfo, onProgress: (Int) -> Unit = { }): String =
+        withContext(Dispatchers.IO) {
+            val src = rootfsDir(d.id)
+            if (!File(src, "bin").exists()) throw IllegalStateException("基础容器未就绪")
+            val key = nextInstanceKey(d)
+            val dest = rootfsDir(key).apply { deleteRecursively() }
+            src.copyRecursively(dest, overwrite = false)
+            onProgress(100)
+            key
+        }
+
+    /** 实例占用字节数（递归）。 */
+    fun instanceSize(key: String): Long {
+        val dir = rootfsDir(key)
+        if (!dir.exists()) return 0L
+        var total = 0L
+        dir.walkTopDown().forEach { if (it.isFile) total += it.length() }
+        return total
+    }
+
+    fun humanSize(bytes: Long): String {
+        if (bytes <= 0) return "0 MB"
+        val units = arrayOf("B", "KB", "MB", "GB")
+        var v = bytes.toDouble(); var u = 0
+        while (v >= 1024 && u < units.size - 1) { v /= 1024; u++ }
+        return "${if (u == 0) v.toLong() else String.format("%.1f", v)} ${units[u]}"
+    }
+
+    fun deleteInstance(key: String) { rootfsDir(key).deleteRecursively() }
 
     /**
      * proot 运行时：targetSdk 已降到 28，允许从应用数据目录 execve，
@@ -227,7 +285,7 @@ class ContainerEngine(context: Context) {
         installCaBundle(id)
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
         val pub = pubkey.replace("\n", "").replace("\r", "").replace("\t", "").trim().replace("\"", "")
-        val isDeb = id == "debian" || id == "ubuntu"
+        val isDeb = isDebType(id)
         val install = if (isDeb) {
             "apt-get update -y >/dev/null 2>&1; DEBIAN_FRONTEND=noninteractive apt-get install -y -o Acquire::http::Pipeline-Depth=0 -o Acquire::PDiffs=false openssh-server >/dev/null 2>&1"
         } else {
@@ -390,7 +448,7 @@ SSHCFG
         if (!File(rootfs, "bin").exists()) return false
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
         // 只刷新包索引（依赖你在终端里手动 apt-get install）；best-effort
-        val cmd = if (id == "debian" || id == "ubuntu") "apt-get update -y" else "apk update"
+        val cmd = if (isDebType(id)) "apt-get update -y" else "apk update"
         return try {
             val p = ProcessBuilder(
                 proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
@@ -421,7 +479,7 @@ SSHCFG
      * 仅 deb（debian/ubuntu）；alpine 走 apk，另行处理。
      */
     fun ensureFakeroot(id: String): Boolean {
-        if (id != "debian" && id != "ubuntu") return true
+        if (!isDebType(id)) return true
         val rt = prootRuntime() ?: return false
         val proot = rt.exe.absolutePath
         val rootfs = rootfsDir(id)
@@ -559,7 +617,7 @@ SSHCFG
         // proot 伪装 root（-0）下，apt 默认会降权到 _apt 用户再跑 dpkg → dpkg 报"需要 superuser"；
         // 写 apt 配置：root 沙箱（proot 里不降权到 _apt，避免 dpkg“requires superuser”）+ 关管道/pdiffs（proot 下会卡）。
         // 写 .d 文件 + 追到主 apt.conf 末尾（last-wins），保证 apt 与 apt-get 都吃到。
-        if (id == "debian" || id == "ubuntu") {
+        if (isDebType(id)) {
             val cdir = File(rootfsDir(id), "etc/apt/apt.conf.d").apply { mkdirs() }
             File(cdir, "99proot").writeText(
                 "APT::Sandbox::User \"root\";\n" +
