@@ -3,7 +3,7 @@ package com.qiyu.browser.util
 import android.os.Handler
 import android.os.Looper
 import android.content.Context
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.CompletableDeferred
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLDecoder
@@ -67,16 +67,18 @@ class WebSearcher(@Suppress("UNUSED_PARAMETER") context: Context) {
     }
 
     /** 供 agent 工具循环同步调用：搜索（suspend 包装）。 */
-    suspend fun searchSuspend(query: String, engine: String, limit: Int): List<Hit> =
-        suspendCancellableCoroutine { cont ->
-            search(query, engine, limit) { hits -> if (cont.isActive) cont.resume(hits) }
-        }
+    suspend fun searchSuspend(query: String, engine: String, limit: Int): List<Hit> {
+        val d = CompletableDeferred<List<Hit>>()
+        search(query, engine, limit) { hits -> d.complete(hits) }
+        return d.await()
+    }
 
     /** 供 agent 工具循环同步调用：读多页正文（suspend 包装）。 */
-    suspend fun readPagesSuspend(urls: List<String>, capPer: Int): List<String> =
-        suspendCancellableCoroutine { cont ->
-            readPages(urls, capPer) { paras -> if (cont.isActive) cont.resume(paras) }
-        }
+    suspend fun readPagesSuspend(urls: List<String>, capPer: Int): List<String> {
+        val d = CompletableDeferred<List<String>>()
+        readPages(urls, capPer) { paras -> d.complete(paras) }
+        return d.await()
+    }
 
     private fun fetchBing(query: String, limit: Int, baseUrl: String, dbg: StringBuilder): List<Hit> {
         val tag = if (baseUrl.contains("cn.")) "cn.bing" else "bing"

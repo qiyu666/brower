@@ -10,7 +10,6 @@ import com.qiyu.browser.model.ModelProvider
 import com.qiyu.browser.util.AiClient
 import com.qiyu.browser.util.AppStrings
 import com.qiyu.browser.util.WebSearcher
-import org.json.JSONArray
 import org.json.JSONObject
 import com.qiyu.browser.data.local.UsageStats
 import kotlinx.coroutines.CancellationException
@@ -326,10 +325,11 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /** 执行一轮工具调用（web_search / web_read），返回喂回模型的结果文本。 */
-    private suspend fun agentToolResults(calls: List<JSONObject>): String =
-        calls.joinToString("\n---\n") { c ->
+    private suspend fun agentToolResults(calls: List<JSONObject>): String {
+        val parts = ArrayList<String>()
+        for (c in calls) {
             val args = c.optJSONObject("args") ?: JSONObject()
-            when (c.getString("tool")) {
+            val res: String = when (c.getString("tool")) {
                 "web_search" -> {
                     val qy = args.optString("query").ifBlank { args.optString("keyword") }
                     if (qy.isBlank()) "（web_search 缺 query）" else {
@@ -339,8 +339,10 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
                 "web_read" -> {
-                    val urls = (args.optJSONArray("urls") ?: JSONArray()).map { it.toString() }
-                        .ifEmpty { listOf(args.optString("url")).filter { it.isNotBlank() } }
+                    val urlsArr = args.optJSONArray("urls")
+                    val urls = (if (urlsArr != null) (0 until urlsArr.length()).map { urlsArr.getString(it) } else emptyList())
+                        .ifEmpty { listOf(args.optString("url")) }
+                        .filter { it.isNotBlank() }
                     if (urls.isEmpty()) "（web_read 缺 url）"
                     else {
                         val paras = searcher.readPagesSuspend(urls, 4)
@@ -349,7 +351,10 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 else -> "未知工具"
             }
+            parts.add(res)
         }
+        return parts.joinToString("\n---\n")
+    }
 
     /** 把一轮工具调用记到“思考过程”（供 UI 展示做了什么）。 */
     private fun agentStep(sb: StringBuilder, calls: List<JSONObject>) {
