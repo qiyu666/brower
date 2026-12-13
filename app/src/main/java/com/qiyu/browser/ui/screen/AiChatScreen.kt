@@ -571,7 +571,7 @@ private fun AssistantBubble(content: String, reasoning: String? = null, cites: L
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalAlignment = Alignment.Start) {
         if (!reasoning.isNullOrBlank()) {
             // agent 联网工具步骤（🔍搜索/📄读取）默认展开，免得看不到“思考过程”
-            ThinkingBlock(reasoning, defaultExpanded = reasoning.contains("🔍") || reasoning.contains("📄"))
+            ThinkingBlock(reasoning, defaultExpanded = reasoning.contains("🔍") || reasoning.contains("📄") || reasoning.contains("未调用联网"))
             Spacer(Modifier.height(6.dp))
         }
         Column(

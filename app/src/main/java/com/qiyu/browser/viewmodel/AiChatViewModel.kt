@@ -271,7 +271,8 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                     }.getOrDefault(full)
                     if (forced.isNotBlank()) full = forced
                 }
-                reasoning = thinking.toString().ifEmpty { null }
+                if (thinking.isEmpty()) thinking.append("未调用联网工具（基于模型知识直接作答）")
+                reasoning = thinking.toString()
                 if (full.isBlank()) full = "（工具未取到可用资料，换个问法或关闭联网模式重试。）"
                 _streamingText.value = full
                 conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = full, reasoning = reasoning))
