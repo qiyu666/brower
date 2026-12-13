@@ -78,11 +78,39 @@ class ContainerEngine(context: Context) {
             val src = rootfsDir(d.id)
             if (!File(src, "bin").exists()) throw IllegalStateException("基础容器未就绪")
             val key = nextInstanceKey(d)
-            val dest = rootfsDir(key).apply { deleteRecursively() }
-            src.copyRecursively(dest, overwrite = false)
-            onProgress(100)
-            key
+            val dest = rootfsDir(key)
+            try {
+                dest.deleteRecursively()
+                copyTree(src.toPath(), dest.toPath())
+                if (!File(dest, "bin").exists()) throw IllegalStateException("复制后缺少 /bin，请重试")
+                onProgress(100)
+                key
+            } catch (e: Exception) {
+                runCatching { dest.deleteRecursively() }
+                throw e
+            }
         }
+
+    /** 递归复制并保留符号链接/可执行位（rootfs 里 /bin/sh 等大量软链，普通 copyRecursively 会丢链导致 proot 起不来）。 */
+    private fun copyTree(src: java.nio.file.Path, dest: java.nio.file.Path) {
+        if (java.nio.file.Files.isSymbolicLink(src)) {
+            val t = java.nio.file.Files.readSymbolicLink(src)
+            java.nio.file.Files.deleteIfExists(dest)
+            java.nio.file.Files.createSymbolicLink(dest, t)
+            return
+        }
+        if (java.nio.file.Files.isDirectory(src)) {
+            java.nio.file.Files.createDirectories(dest)
+            java.nio.file.Files.newDirectoryStream(src).use { stream ->
+                for (p in stream) copyTree(p, dest.resolve(p.fileName.toString()))
+            }
+        } else {
+            java.nio.file.Files.copy(src, dest,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                java.nio.file.StandardCopyOption.COPY_ATTRIBUTES)
+            if (java.nio.file.Files.isExecutable(src)) dest.toFile().setExecutable(true, false)
+        }
+    }
 
     /** 实例占用字节数（递归）。 */
     fun instanceSize(key: String): Long {

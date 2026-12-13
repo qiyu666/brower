@@ -86,10 +86,11 @@ fun ContainerScreen(onBack: () -> Unit) {
     fun createOne(d: ContainerEngine.DistroInfo) {
         creating = true
         scope.launch {
-            runCatching { engine.createInstance(d) { p -> main.post { progress = p } } }
+            val r = runCatching { engine.createInstance(d) { p -> main.post { progress = p } } }
             creating = false
             createFor = null
             tick++
+            r.onFailure { e -> main.post { android.widget.Toast.makeText(context, "创建失败: " + (e.message ?: e.javaClass.simpleName), android.widget.Toast.LENGTH_LONG).show() } }
         }
     }
 
