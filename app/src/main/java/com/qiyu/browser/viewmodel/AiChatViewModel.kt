@@ -10,6 +10,8 @@ import com.qiyu.browser.model.ModelProvider
 import com.qiyu.browser.util.AiClient
 import com.qiyu.browser.util.AppStrings
 import com.qiyu.browser.util.WebSearcher
+import org.json.JSONArray
+import org.json.JSONObject
 import com.qiyu.browser.data.local.UsageStats
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -231,63 +233,130 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     /** 联网搜索后回答：先后台搜索（用户配置的引擎），把结果喂给模型。 */
     private val searcher = WebSearcher(getApplication())
 
-    /** 自动联网：问题足够长就搜索 + 读首条结果页正文，一起喂模型；短消息走普通问答。 */
+    /** 联网（agent）：模型自己决定调哪个工具、调几次（web_search / web_read），资料足够后作答；短消息或非搜索模式走普通问答。 */
     fun smartSend(question: String, image: String? = null) {
         val q = question.trim()
         if ((q.isEmpty() && image == null) || _streaming.value || _searching.value || !isConfigured()) return
         if (q.length < 6) { send(q, image); return }
-        if (!_searchMode.value) { send(q, image); return }   // 非搜索模式：纯对话不联网
+        if (!_searchMode.value) { send(q, image); return }
         val p = effectiveProvider() ?: run { send(q, image); return }
         _error.value = null
+        _streaming.value = true
+        _streamingText.value = ""
+        _streamingReasoning.value = ""
         _searching.value = true
-        scope.launch {
-            // 1) AI 先想：输出一条中性搜索词 + 若干“应直接打开的网页 URL”（如 GitHub/Gitee 主页）
-            //    对「某平台上的某账号是谁」这类，直接抓主页（github.com/xxx）比关键词搜索准得多（小众账号搜索常搜到无关的查询类站）。
-            val planOut = runCatching {
-                AiClient.chatOnce(p.baseUrl, p.apiKey, p.model, listOf(
-                    ChatMessage("system", "你是联网助手。分析用户问题后，严格按以下格式输出（只输出这些行，不要解释、引号、多余文字）：\n"
-                        + "SEARCH: 一条简洁中性的搜索关键词（只放人名/平台/主题，不要加“是谁/真实身份/查询/号码”这类意图词，避免搜到无关的查询类网站）\n"
-                        + "URL: 一个你认为应直接打开读取的网页 URL（如 GitHub/Gitee/官网/维基的对应主页），可写多行、每行一个；没有就省略 URL 行\n"
-                        + "示例：\nSEARCH: qiyu666 github\nURL: https://github.com/qiyu666\nURL: https://gitee.com/qiyu1373"),
-                    ChatMessage("user", q)
-                )).ifBlank { "" }
-            }.getOrDefault("")
-            val lines = planOut.lines()
-            val keyword = lines.firstOrNull { it.trimStart().startsWith("SEARCH:") }
-                ?.let { it.substringAfter("SEARCH:").trim().ifBlank { q } } ?: q
-            val directUrls = lines.map { it.trimStart() }.filter { it.startsWith("URL:") }
-                .map { it.substringAfter("URL:").trim() }.filter { it.startsWith("http") }.distinct().take(4)
-            // 2) 搜索关键词 + 直接抓 directUrls（优先）与搜索结果页，一起喂模型
-            val engine = settings.config.value.searchEngine
-            searcher.search(keyword, engine, 6) { hits ->
-                val urls = (directUrls + hits.take(3).map { it.url }).distinct().take(5)
-                if (urls.isNotEmpty()) {
-                    searcher.readPages(urls, 3) { paras ->
-                        scope.launch { _searching.value = false; send(q, image, buildWebPrompt(q, keyword, hits, paras, searcher.lastDebug, directUrls)) }
+        job = scope.launch {
+            val cid = _currentId.value ?: newId().also { _currentId.value = it }
+            conv.addMessage(AiMessage(conversationId = cid, role = "user", content = q, image = image))
+            val thinking = StringBuilder()
+            var full = ""
+            var reasoning: String? = null
+            try {
+                val msgs = mutableListOf(ChatMessage("system", agentProtocol(q)), ChatMessage("user", q))
+                if (image != null) msgs.add(ChatMessage("user", "", image))
+                for (round in 1..AGENT_MAX_ROUNDS) {
+                    val resp = runCatching { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model, msgs) }.getOrDefault("")
+                    val calls = agentTools(resp)
+                    if (calls.isEmpty()) { full = resp; break }
+                    agentStep(thinking, calls)
+                    _streamingReasoning.value = thinking.toString()
+                    msgs.add(ChatMessage("assistant", resp))
+                    msgs.add(ChatMessage("user", "工具结果：\n" + agentToolResults(calls)))
+                    if (round == AGENT_MAX_ROUNDS) {
+                        full = runCatching { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model, msgs + ChatMessage("system", "工具已用尽，请基于已有资料直接作答，不要再调用工具。")) }.getOrDefault("")
                     }
-                } else {
-                    scope.launch { _searching.value = false; send(q, image, buildWebPrompt(q, keyword, hits, emptyList(), searcher.lastDebug, directUrls)) }
                 }
+                reasoning = thinking.toString().ifEmpty { null }
+                if (full.isEmpty()) full = "（工具未取到可用资料，换个问法或关闭联网模式重试。）"
+                _streamingText.value = full
+                conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = full, reasoning = reasoning))
+            } catch (e: CancellationException) {
+                val r = thinking.toString().ifEmpty { null }
+                if (full.isNotEmpty() || r != null) conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = full, reasoning = r))
+            } catch (e: Exception) {
+                val r = thinking.toString().ifEmpty { null }
+                if (full.isNotEmpty() || r != null) conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = full, reasoning = r))
+                _error.value = e.message ?: AppStrings.t("ai_error")
+            } finally {
+                _streaming.value = false
+                _searching.value = false
+                _streamingText.value = ""
+                _streamingReasoning.value = ""
             }
         }
     }
 
-    private fun buildWebPrompt(q: String, query: String, hits: List<WebSearcher.Hit>, paras: List<String>, debug: String, directUrls: List<String>): String {
-        val sb = StringBuilder()
-        sb.append("【系统已联网】\n")
-        sb.append("搜索词: ").append(query).append('\n')
-        if (directUrls.isNotEmpty()) { sb.append("直接抓取的网页主页: ").append(directUrls.joinToString("、")).append("\n") }
-        sb.append("搜索结果（引用用 [S#]）：\n")
-        if (hits.isEmpty()) { sb.append("（本次搜索未取到结果；诊断: ").append(debug).append("）\n") }
-        hits.forEachIndexed { i, h -> sb.append("[S").append(i + 1).append("] ").append(h.title).append(" <").append(h.url).append(">")
-            .append(if (h.snippet.isNotBlank()) " ｜ " + h.snippet.take(200) else "").append('\n') }
-        if (paras.isNotEmpty()) {
-            sb.append("网页正文（含直接抓取的主页，引用用 [P#]）：\n")
-            paras.forEachIndexed { i, pr -> sb.append("[P").append(i + 1).append("] ").append(pr).append('\n') }
+    /** agent 工具协议：告诉模型可用 web_search / web_read，以及何时直接作答。 */
+    private fun agentProtocol(q: String): String =
+        "你是联网问答助手，可调用工具收集资料再作答。\n" +
+        "工具（需要时每行一个，最多 3 行）：\n" +
+        "[TOOL] web_search {\"query\":\"关键词\"}\n" +
+        "[TOOL] web_read {\"url\":\"https://…\"}\n" +
+        "[TOOL] web_read {\"urls\":[\"https://…\",\"https://…\"]}\n" +
+        "规则：\n" +
+        "- 需要网络信息时先调工具；资料足够后直接输出最终答案，不要再输出 [TOOL] 行。\n" +
+        "- 搜索词具体中性（人名/平台/主题），别加\"是谁/真实身份/查询\"这类意图词。\n" +
+        "- “某平台上的某账号是谁”优先 web_read 直接读该平台主页（如 github.com/账号）。\n" +
+        "- 答案用中文，基于工具资料，标来源 URL；资料不足就如实说明，别臆造。\n" +
+        "用户问题：$q"
+
+    /** 解析模型输出里的 [TOOL] 行 → 工具调用；没有则返回空（=该轮为最终答案）。 */
+    private fun agentTools(resp: String): List<JSONObject> {
+        val out = ArrayList<JSONObject>()
+        for (line in resp.lineSequence()) {
+            val i = line.indexOf("[TOOL]")
+            if (i < 0) continue
+            var rest = line.substring(i + 5).trim()
+            if (rest.isEmpty()) continue
+            val name: String
+            val args: JSONObject
+            if (rest.startsWith("{")) {
+                val o = try { JSONObject(rest) } catch (e: Exception) { JSONObject() }
+                name = o.optString("tool")
+                args = o.optJSONObject("args") ?: JSONObject()
+            } else {
+                val sp = rest.indexOfFirst { it.isWhitespace() }
+                name = rest.substring(0, if (sp > 0) sp else rest.length).trim()
+                args = if (sp >= 0) try { JSONObject(rest.substring(sp + 1).trim()) } catch (e: Exception) { JSONObject() } else JSONObject()
+            }
+            if (name == "web_search" || name == "web_read") out.add(JSONObject().put("tool", name).put("args", args))
+            if (out.size >= AGENT_MAX_TOOLS_PER_ROUND) break
         }
-        sb.append("【用户问题】").append(q)
-        sb.append("\n请基于以上搜索结果与网页正文回答用户问题；引用时用 [S#]（搜索结果）或 [P#]（网页正文段落）。")
-        return sb.toString()
+        return out
+    }
+
+    /** 执行一轮工具调用（web_search / web_read），返回喂回模型的结果文本。 */
+    private suspend fun agentToolResults(calls: List<JSONObject>): String =
+        calls.joinToString("\n---\n") { c ->
+            val args = c.optJSONObject("args") ?: JSONObject()
+            when (c.getString("tool")) {
+                "web_search" -> {
+                    val qy = args.optString("query").ifBlank { args.optString("keyword") }
+                    if (qy.isBlank()) "（web_search 缺 query）" else {
+                        val hits = searcher.searchSuspend(qy, settings.config.value.searchEngine, 6)
+                        if (hits.isEmpty()) "（无结果，诊断: ${searcher.lastDebug}）"
+                        else hits.mapIndexed { i, h -> "[S${i + 1}] ${h.title} <${h.url}>" }.joinToString("\n")
+                    }
+                }
+                "web_read" -> {
+                    val urls = (args.optJSONArray("urls") ?: JSONArray()).map { it.toString() }
+                        .ifEmpty { listOf(args.optString("url")).filter { it.isNotBlank() } }
+                    if (urls.isEmpty()) "（web_read 缺 url）"
+                    else searcher.readPagesSuspend(urls, 4).takeIf { it.isNotEmpty() } ?: "（抓取为空，可能被反爬/需登录）"
+                }
+                else -> "未知工具"
+            }
+        }
+
+    /** 把一轮工具调用记到“思考过程”（供 UI 展示做了什么）。 */
+    private fun agentStep(sb: StringBuilder, calls: List<JSONObject>) {
+        for (c in calls) {
+            val args = c.optJSONObject("args") ?: JSONObject()
+            sb.append(when (c.getString("tool")) {
+                "web_search" -> "🔍 搜索: " + args.optString("query").ifBlank { args.optString("keyword") }
+                else -> "📄 读取: " + args.optString("url").ifBlank { args.optString("urls", "") }
+            }).append('\n')
+        }
     }
 
     fun stop() {
@@ -301,5 +370,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
 
     companion object {
         private const val HISTORY_LIMIT = 40
+        private const val AGENT_MAX_ROUNDS = 4
+        private const val AGENT_MAX_TOOLS_PER_ROUND = 3
     }
 }

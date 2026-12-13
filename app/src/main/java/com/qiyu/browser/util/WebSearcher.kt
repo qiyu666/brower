@@ -3,6 +3,7 @@ package com.qiyu.browser.util
 import android.os.Handler
 import android.os.Looper
 import android.content.Context
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLDecoder
@@ -64,6 +65,18 @@ class WebSearcher(@Suppress("UNUSED_PARAMETER") context: Context) {
             main.post { onResult(all.take(capPer * urls.size)) }
         }.apply { isDaemon = true }.start()
     }
+
+    /** 供 agent 工具循环同步调用：搜索（suspend 包装）。 */
+    suspend fun searchSuspend(query: String, engine: String, limit: Int): List<Hit> =
+        suspendCancellableCoroutine { cont ->
+            search(query, engine, limit) { hits -> if (cont.isActive) cont.resume(hits) }
+        }
+
+    /** 供 agent 工具循环同步调用：读多页正文（suspend 包装）。 */
+    suspend fun readPagesSuspend(urls: List<String>, capPer: Int): List<String> =
+        suspendCancellableCoroutine { cont ->
+            readPages(urls, capPer) { paras -> if (cont.isActive) cont.resume(paras) }
+        }
 
     private fun fetchBing(query: String, limit: Int, baseUrl: String, dbg: StringBuilder): List<Hit> {
         val tag = if (baseUrl.contains("cn.")) "cn.bing" else "bing"

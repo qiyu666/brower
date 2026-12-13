@@ -50,7 +50,8 @@ class PtyTerminal(private val ctx: Context, distro: ContainerEngine.DistroInfo) 
 
     private val viewClient = object : TerminalViewClient {
         override fun onScale(scale: Float) = 1f
-        override fun onSingleTapUp(e: MotionEvent) { onTap?.invoke() }
+        override fun onSingleTapUp(e: MotionEvent) { /* 单触不做事（键盘改由长按触发） */ }
+        override fun onLongPress(event: MotionEvent) { onTap?.invoke(); return true }
         override fun shouldBackButtonBeMappedToEscape() = true
         override fun shouldEnforceCharBasedInput() = false
         override fun shouldUseCtrlSpaceWorkaround() = false
@@ -58,7 +59,6 @@ class PtyTerminal(private val ctx: Context, distro: ContainerEngine.DistroInfo) 
         override fun copyModeChanged(copyMode: Boolean) {}
         override fun onKeyDown(keyCode: Int, e: KeyEvent, session: TerminalSession) = false
         override fun onKeyUp(keyCode: Int, e: KeyEvent) = false
-        override fun onLongPress(event: MotionEvent) = false
         override fun readControlKey() = false
         override fun readAltKey() = false
         override fun readShiftKey() = false
