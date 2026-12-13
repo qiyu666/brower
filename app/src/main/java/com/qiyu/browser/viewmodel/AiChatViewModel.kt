@@ -253,20 +253,26 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val msgs = mutableListOf(ChatMessage("system", agentProtocol(q)), ChatMessage("user", q))
                 if (image != null) msgs.add(ChatMessage("user", "", image))
+                var answered = false
                 for (round in 1..AGENT_MAX_ROUNDS) {
                     val resp = runCatching { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model, msgs) }.getOrDefault("")
                     val calls = agentTools(resp)
-                    if (calls.isEmpty()) { full = resp; break }
+                    if (calls.isEmpty()) { full = resp; answered = !resp.contains("[TOOL]"); break }
                     agentStep(thinking, calls)
                     _streamingReasoning.value = thinking.toString()
                     msgs.add(ChatMessage("assistant", resp))
                     msgs.add(ChatMessage("user", "工具结果：\n" + agentToolResults(calls)))
-                    if (round == AGENT_MAX_ROUNDS) {
-                        full = runCatching { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model, msgs + ChatMessage("system", "工具已用尽，请基于已有资料直接作答，不要再调用工具。")) }.getOrDefault("")
-                    }
+                }
+                // 模型一直调到上限 / 或答案里还残留 [TOOL]（解析漏了、没收口）→ 强制出一版干净的完整答案
+                if (!answered) {
+                    val forced = runCatching {
+                        AiClient.chatOnce(p.baseUrl, p.apiKey, p.model,
+                            msgs + ChatMessage("system", "不要调用任何工具（不要输出 [TOOL]）。请基于以上已获取的工具资料，用中文给出一份完整、详细、有条理的回答，必要时标注来源 URL。"))
+                    }.getOrDefault(full)
+                    if (forced.isNotBlank()) full = forced
                 }
                 reasoning = thinking.toString().ifEmpty { null }
-                if (full.isEmpty()) full = "（工具未取到可用资料，换个问法或关闭联网模式重试。）"
+                if (full.isBlank()) full = "（工具未取到可用资料，换个问法或关闭联网模式重试。）"
                 _streamingText.value = full
                 conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = full, reasoning = reasoning))
             } catch (e: CancellationException) {
@@ -288,15 +294,16 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     /** agent 工具协议：告诉模型可用 web_search / web_read，以及何时直接作答。 */
     private fun agentProtocol(q: String): String =
         "你是联网问答助手，可调用工具收集资料再作答。\n" +
-        "工具（需要时每行一个，最多 3 行）：\n" +
+        "工具（需要时每行一个，一次最多 3 行，可分多轮）：\n" +
         "[TOOL] web_search {\"query\":\"关键词\"}\n" +
         "[TOOL] web_read {\"url\":\"https://…\"}\n" +
         "[TOOL] web_read {\"urls\":[\"https://…\",\"https://…\"]}\n" +
-        "规则：\n" +
-        "- 需要网络信息时先调工具；资料足够后直接输出最终答案，不要再输出 [TOOL] 行。\n" +
+        "工作方式：\n" +
+        "- 先 web_search 拿一批结果，再挑 1-3 个相关页用 web_read 读正文（或读某平台主页，如 github.com/账号）；资料不够可再搜/再读。\n" +
+        "- 资料足够后，直接输出最终答案，不要再输出任何 [TOOL] 行。\n" +
+        "要求：\n" +
         "- 搜索词具体中性（人名/平台/主题），别加\"是谁/真实身份/查询\"这类意图词。\n" +
-        "- “某平台上的某账号是谁”优先 web_read 直接读该平台主页（如 github.com/账号）。\n" +
-        "- 答案用中文，基于工具资料，标来源 URL；资料不足就如实说明，别臆造。\n" +
+        "- 最终答案：用中文，基于工具资料写一份完整、详细、有条理的回答（不要只回一句话），必要时标注来源 URL；资料不足就如实说明，别臆造。\n" +
         "用户问题：$q"
 
     /** 解析模型输出里的 [TOOL] 行 → 工具调用；没有则返回空（=该轮为最终答案）。 */
@@ -378,7 +385,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
 
     companion object {
         private const val HISTORY_LIMIT = 40
-        private const val AGENT_MAX_ROUNDS = 4
+        private const val AGENT_MAX_ROUNDS = 5
         private const val AGENT_MAX_TOOLS_PER_ROUND = 3
     }
 }

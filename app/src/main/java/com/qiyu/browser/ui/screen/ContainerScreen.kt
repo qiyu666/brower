@@ -7,7 +7,7 @@ import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectLongPress
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,9 +106,11 @@ fun ContainerScreen(onBack: () -> Unit) {
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .clickable {
-                                runCatching { fieldFocus.requestFocus() }
-                                im.toggleSoftInput(0, 0)
+                            .pointerInput(Unit) {
+                                detectLongPress(onLongPress = {
+                                    runCatching { fieldFocus.requestFocus() }
+                                    im.toggleSoftInput(0, 0)
+                                })
                             },
                         update = { _ -> }
                     )
@@ -189,8 +192,7 @@ fun ContainerScreen(onBack: () -> Unit) {
                             val pt = PtyTerminal(context, d)
                             // 真 PTY：直接 proot /bin/sh（不依赖 sshd/openssh），比 SSH 路径可靠（无装包/启动时序/进程被杀问题）
                             pt.onShellFinished = { pty = null; active = null }
-                            // 点终端任意处（Termux onSingleTapUp）→ 弹软键盘
-                            pt.onTap = { runCatching { fieldFocus.requestFocus() }; im.toggleSoftInput(0, 0) }
+                            // 长按终端才弹软键盘（见上方 pointerInput detectLongPress）；单触不做事
                             pty = pt
                             seq++
                         },

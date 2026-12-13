@@ -31,8 +31,8 @@ android {
         applicationId = "com.qiyu.browser"
         minSdk = 26
         targetSdk = 28
-        versionCode = 41
-        versionName = "2.1.0"
+        versionCode = 42
+        versionName = "2.2.0"
     }
 
     buildTypes {
