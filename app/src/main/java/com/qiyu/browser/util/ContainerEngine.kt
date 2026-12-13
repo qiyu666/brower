@@ -72,17 +72,23 @@ class ContainerEngine(context: Context) {
         return if (n == 0) d.id else "${d.id}-${n + 1}"
     }
 
-    /** 复制基础 rootfs 为一个新的独立实例（会占用约一个基础镜像的额外空间）。IO 线程调用。返回新实例键。 */
+    /** 创建新实例：优先重新解包保留的 rootfs tar.gz（与基础容器完全一致，最可靠）；无则回退到保留软链/可执行位的递归复制。IO 线程。 */
     suspend fun createInstance(d: DistroInfo, onProgress: (Int) -> Unit = { }): String =
         withContext(Dispatchers.IO) {
             val src = rootfsDir(d.id)
             if (!File(src, "bin").exists()) throw IllegalStateException("基础容器未就绪")
             val key = nextInstanceKey(d)
             val dest = rootfsDir(key)
+            val tar = rootfsTar(d.id)
             try {
                 dest.deleteRecursively()
-                copyTree(src.toPath(), dest.toPath())
-                if (!File(dest, "bin").exists()) throw IllegalStateException("复制后缺少 /bin，请重试")
+                if (tar.exists()) {
+                    extractTarGz(tar, dest)
+                    installNoaudit(dest); installCaBundle(d.id); provisionSystemEtc(d.id)
+                } else {
+                    copyInto(src, dest)
+                }
+                if (!File(dest, "bin/sh").exists()) throw IllegalStateException("创建后缺少 /bin/sh，请删除该容器后重试")
                 onProgress(100)
                 key
             } catch (e: Exception) {
@@ -91,24 +97,53 @@ class ContainerEngine(context: Context) {
             }
         }
 
+    /** 把某实例目录清掉后重建（优先重新解包保留 tar，回退保留软链复制）——修复损坏实例。 */
+    suspend fun recreateInstance(key: String, onProgress: (Int) -> Unit = { }): Boolean =
+        withContext(Dispatchers.IO) {
+            val dkey = instanceKeyOf(key)
+            val info = distros.firstOrNull { it.id == dkey } ?: return@withContext false
+            val base = rootfsDir(dkey)
+            if (!File(base, "bin").exists()) return@withContext false
+            val dest = rootfsDir(key)
+            val tar = rootfsTar(dkey)
+            try {
+                dest.deleteRecursively()
+                if (tar.exists()) {
+                    extractTarGz(tar, dest)
+                    installNoaudit(dest); installCaBundle(dkey); provisionSystemEtc(dkey)
+                } else {
+                    copyInto(base, dest)
+                }
+                onProgress(100)
+                File(dest, "bin/sh").exists()
+            } catch (e: Exception) {
+                runCatching { dest.deleteRecursively() }
+                false
+            }
+        }
+
+    /** 实例是否可用（/bin/sh 能解析到）。 */
+    fun isUsable(key: String): Boolean = File(rootfsDir(key), "bin/sh").exists()
+
+    /** 实例键对应的发行版类型："debian-2" → "debian"。 */
+    fun instanceKeyOf(key: String): String = key.replace(Regex("-\\d+$"), "")
+
     /** 递归复制并保留符号链接/可执行位（rootfs 里 /bin/sh 等大量软链，普通 copyRecursively 会丢链导致 proot 起不来）。 */
-    private fun copyTree(src: java.nio.file.Path, dest: java.nio.file.Path) {
-        if (java.nio.file.Files.isSymbolicLink(src)) {
-            val t = java.nio.file.Files.readSymbolicLink(src)
-            java.nio.file.Files.deleteIfExists(dest)
-            java.nio.file.Files.createSymbolicLink(dest, t)
+    private fun copyInto(src: File, dest: File) {
+        val s = src.toPath()
+        val d = dest.toPath()
+        if (java.nio.file.Files.isSymbolicLink(s)) {
+            val t = java.nio.file.Files.readSymbolicLink(s)
+            java.nio.file.Files.deleteIfExists(d)
+            java.nio.file.Files.createSymbolicLink(d, t)
             return
         }
-        if (java.nio.file.Files.isDirectory(src)) {
-            java.nio.file.Files.createDirectories(dest)
-            java.nio.file.Files.newDirectoryStream(src).use { stream ->
-                for (p in stream) copyTree(p, dest.resolve(p.fileName.toString()))
-            }
+        if (src.isDirectory) {
+            d.toFile().mkdirs()
+            src.listFiles()?.forEach { copyInto(it, File(dest, it.name)) }
         } else {
-            java.nio.file.Files.copy(src, dest,
-                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                java.nio.file.StandardCopyOption.COPY_ATTRIBUTES)
-            if (java.nio.file.Files.isExecutable(src)) dest.toFile().setExecutable(true, false)
+            java.nio.file.Files.copy(s, d, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.COPY_ATTRIBUTES)
+            if (src.canExecute()) d.toFile().setExecutable(true, false)
         }
     }
 

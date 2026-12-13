@@ -78,6 +78,14 @@ fun ContainerScreen(onBack: () -> Unit) {
         pty = pt
         seq++
     }
+    fun recreateOne(key: String) {
+        scope.launch {
+            val ok = engine.recreateInstance(key)
+            tick++
+            if (!ok) main.post { android.widget.Toast.makeText(context, "重新复制失败（基础 rootfs 未就绪？）", android.widget.Toast.LENGTH_LONG).show() }
+        }
+    }
+
     fun deleteInstance(key: String) {
         engine.deleteInstance(key)
         if (active?.second == key) { pty?.finish(); pty = null; active = null }
@@ -216,7 +224,9 @@ fun ContainerScreen(onBack: () -> Unit) {
                         },
                         onEnter = { key -> enterInstance(d, key) },
                         onDelete = { key -> deleteInstance(key) },
-                        onCreate = { createFor = d }
+                        onCreate = { createFor = d },
+                        checkUsable = { engine.isUsable(it) },
+                        onRecreate = { key -> recreateOne(key) }
                     )
                 }
                 item {
@@ -266,7 +276,9 @@ private fun DistroCard(
     onDownload: () -> Unit,
     onEnter: (String) -> Unit,
     onDelete: (String) -> Unit,
-    onCreate: () -> Unit
+    onCreate: () -> Unit,
+    checkUsable: (String) -> Boolean,
+    onRecreate: (String) -> Unit
 ) {
     Card(
         shape = RoundedCornerShape(14.dp),
@@ -300,7 +312,11 @@ private fun DistroCard(
                                     modifier = Modifier.align(Alignment.TopEnd))
                             }
                         }
-                        TextButton(onClick = { onEnter(key) }) { Text(AppStrings.t("container_enter")) }
+                        if (checkUsable(key)) {
+                            TextButton(onClick = { onEnter(key) }) { Text(AppStrings.t("container_enter")) }
+                        } else {
+                            TextButton(onClick = { onRecreate(key) }) { Text("重新复制") }
+                        }
                         TextButton(onClick = { onDelete(key) }) { Text("删") }
                     }
                 }
