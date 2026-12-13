@@ -188,13 +188,15 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 val last = base.last()
                 base.dropLast(1) + ChatMessage(last.role, last.content, image)
             } else base
-            val userUrls = extractUrls(t)
+            val userTargets = extractWebTargets(t)
+            val fetchUrls = userTargets.map { if (it.startsWith("http")) it else "https://$it" }
             var ctxReq = context
-            if (userUrls.isNotEmpty()) {
-                _streamingReasoning.value = (if (context.isNotBlank()) context + "\n" else "") + "🔗 访问指定网页: " + userUrls.joinToString("、")
-                val paras = runCatching { searcher.readPagesSuspend(userUrls, 4) }.getOrDefault(emptyList())
+            if (fetchUrls.isNotEmpty()) {
+                _streamingReasoning.value = (if (context.isNotBlank()) context + "\n" else "") + "🔗 访问指定网页: " + fetchUrls.joinToString("、")
+                val paras = runCatching { searcher.readPagesSuspend(fetchUrls, 4) }.getOrDefault(emptyList())
                 ctxReq = buildString {
                     if (context.isNotBlank()) { append(context); append('\n') }
+                    if (paras.isEmpty()) append("（未能获取到上述网页正文，可能未上线/被反爬/需登录）\n")
                     append("用户指定访问的网页正文：\n")
                     append(paras.joinToString("\n"))
                 }
@@ -264,25 +266,23 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val msgs = mutableListOf(ChatMessage("system", agentProtocol(q)), ChatMessage("user", q))
                 if (image != null) msgs.add(ChatMessage("user", "", image))
-                // 基础联网（保证有“搜索结果”）：不靠模型自觉。域名类问题→直接抓域名本身 + 用域名当搜索词；否则搜整句。用户指定网址/域名优先。
-                val userUrls = extractUrls(q)
-                val domains = extractDomains(q).filter { d -> userUrls.none { it.contains(d) } }
-                if (userUrls.isNotEmpty()) thinking.append("🔗 指定访问: ${userUrls.joinToString("、")}\n")
-                if (domains.isNotEmpty()) thinking.append("🌐 访问域名: ${domains.joinToString("、")}\n")
-                val searchTerm = if (domains.isNotEmpty()) domains.joinToString(" ") else q
+                // 基础联网：抓用户指定的网址/域名(含路径，如 gitee.com/qiyu1373) + 搜索，喂给模型；不靠模型自觉
+                val userTargets = extractWebTargets(q)
+                if (userTargets.isNotEmpty()) thinking.append("🔗 访问指定: ${userTargets.joinToString("、")}\n")
+                val searchTerm = if (userTargets.isNotEmpty()) userTargets.joinToString(" ") else q
                 val baseHits = runCatching { searcher.searchSuspend(searchTerm, settings.config.value.searchEngine, 6) }.getOrDefault(emptyList())
                 thinking.append("🔍 搜索: 「$searchTerm」→ ${if (baseHits.isEmpty()) "无结果（诊断: ${searcher.lastDebug}）" else "${baseHits.size} 条结果"}\n")
-                val domainFetch = domains.map { if (it.startsWith("http")) it else "https://$it" }
-                val readUrls = (userUrls + domainFetch + baseHits.take(2).map { it.url }).distinct().take(5)
+                val targetFetch = userTargets.map { if (it.startsWith("http")) it else "https://$it" }
+                val readUrls = (targetFetch + baseHits.take(2).map { it.url }).distinct().take(5)
+                val baseParas = if (readUrls.isNotEmpty()) runCatching { searcher.readPagesSuspend(readUrls, 4) }.getOrDefault(emptyList()) else emptyList()
                 if (readUrls.isNotEmpty()) {
-                    val baseParas = runCatching { searcher.readPagesSuspend(readUrls, 4) }.getOrDefault(emptyList())
                     thinking.append("📄 读取: ${readUrls.joinToString("、")}\n")
-                    val fetchedOk = baseParas.isNotEmpty()
-                    if (!fetchedOk) thinking.append("（未能获取到上述网址/域名的正文，可能站点未上线、被反爬或需登录）\n")
-                    val note = if (fetchedOk) "" else "注意：以下指定的网站/域名未能获取到正文（可能未上线/被反爬/需登录）：${readUrls.joinToString("、")}\n"
+                    if (baseParas.isEmpty()) thinking.append("（未能获取到上述网址/域名的正文，可能站点未上线、被反爬或需登录）\n")
+                    val note = if (baseParas.isEmpty()) "注意：指定的网站/域名未能获取到正文（可能未上线/被反爬/需登录）\n" else ""
                     msgs.add(ChatMessage("assistant", "我已联网搜索并尝试访问相关内容。"))
                     msgs.add(ChatMessage("user", "自动联网结果（可继续用 [TOOL] 深挖，或基于此直接作答；网站正文为空就说明未能访问到）：\n$note" + agentMaterial(q, baseHits, baseParas)))
                 }
+                val gathered = agentMaterial(q, baseHits, baseParas)
                 var answered = false
                 for (round in 1..AGENT_MAX_ROUNDS) {
                     val resp = runCatching { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model, msgs) }.getOrDefault("")
@@ -298,13 +298,16 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 if (!answered || isStub) {
                     val forced = runCatching {
                         AiClient.chatOnce(p.baseUrl, p.apiKey, p.model,
-                            msgs + ChatMessage("system", "不要调用任何工具（不要输出 [TOOL]）。请基于以上已获取的资料，用中文写一份完整、详细、有条理的回答。若某些网站/域名未能获取到内容，就如实说明「未能访问到该网站内容」，再基于搜索结果/已有知识给出能确定的部分，不要编造。务必写完整，不要只回一句话。"))
+                            msgs + ChatMessage("system", "不要调用任何工具（不要输出 [TOOL]）。请基于以上已获取的资料，用中文写一份完整、详细、有条理的回答。若某些网站/域名未能获取到内容，就如实说明「未能访问到该网站」，再基于搜索结果/已有知识给出能确定的部分，不要编造，不要只回一句话。"))
                     }.getOrDefault(full)
                     if (forced.isNotBlank() && forced.trim().length >= full.trim().length) full = forced
                 }
                 if (thinking.isEmpty()) thinking.append("未调用联网工具（基于模型知识直接作答）")
                 reasoning = thinking.toString()
-                if (full.isBlank()) full = "（工具未取到可用资料，换个问法或关闭联网模式重试。）"
+                if (full.isBlank()) {
+                    // 模型没给出有效回答 → 至少把抓到的资料附上
+                    full = "（AI 未能生成回答，以下是本次联网获取到的资料）\n" + gathered
+                }
                 _streamingText.value = full
                 conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = full, reasoning = reasoning))
             } catch (e: CancellationException) {
@@ -419,22 +422,20 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         return sb.toString()
     }
 
-    /** 从文本里抽取 http(s) 网址（用户指定要访问的站点）。 */
-    private fun extractUrls(s: String): List<String> =
-        Regex("https?://\\S+").findAll(s).map { it.value }
-            .map { it.trimEnd(',', '.', ')', '>', '」', '】', '。', '，') }
-            .filter { it.length > 8 }
-            .distinct().toList()
-
-    /** 从文本里识别裸域名（如 aiit.us.ci、qiyu666.dpdns.org），用于直接抓取该域名本身。 */
-    private fun extractDomains(s: String): List<String> =
-        Regex("[A-Za-z0-9][A-Za-z0-9-]*(?:\\.[A-Za-z0-9-]+)+").findAll(s).map { it.value.lowercase() }
-            .filter { d ->
-                val tld = d.substringAfterLast('.')
-                tld.length >= 2 && tld.all { it in 'a'..'z' } && d.count { it == '.' } >= 1
+    /** 抽取文本里的网址/域名目标（含路径，如 gitee.com/qiyu1373、https://x.com/a、qiyu666.dpdns.org）。 */
+    private fun extractWebTargets(s: String): List<String> {
+        val full = Regex("https?://[A-Za-z0-9./_%?&=~#-]+").findAll(s)
+            .map { it.value.trimEnd(',', '.', '，', '。', '）', ')', '>') }.toList()
+        val bare = Regex("(?<![A-Za-z0-9.])[A-Za-z0-9][A-Za-z0-9-]*(?:\\.[A-Za-z0-9-]+)+(/[A-Za-z0-9/._%?&=-]*)?")
+            .findAll(s).map { it.value.lowercase() }
+            .filter { v ->
+                val host = v.substringBefore('/')
+                val tld = host.substringAfterLast('.')
+                tld.length >= 2 && tld.all { c -> c in 'a'..'z' } && host !in setOf("com.example", "org.example", "example.com")
             }
-            .filter { it !in listOf("org.example", "com.example", "example.com") }
-            .distinct().toList()
+            .filter { b -> full.none { f -> f.contains(b) } }
+        return (full + bare).distinct()
+    }
 
     fun stop() {
         job?.cancel()
