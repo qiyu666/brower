@@ -264,16 +264,20 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val msgs = mutableListOf(ChatMessage("system", agentProtocol(q)), ChatMessage("user", q))
                 if (image != null) msgs.add(ChatMessage("user", "", image))
-                // 基础联网（保证有“搜索结果”）：不靠模型自觉，先强制搜一次 + 读前 2 条喂给模型；用户指定的网址优先抓取
+                // 基础联网（保证有“搜索结果”）：不靠模型自觉。域名类问题→直接抓域名本身 + 用域名当搜索词；否则搜整句。用户指定网址/域名优先。
                 val userUrls = extractUrls(q)
+                val domains = extractDomains(q).filter { d -> userUrls.none { it.contains(d) } }
                 if (userUrls.isNotEmpty()) thinking.append("🔗 指定访问: ${userUrls.joinToString("、")}\n")
-                val baseHits = runCatching { searcher.searchSuspend(q, settings.config.value.searchEngine, 6) }.getOrDefault(emptyList())
-                thinking.append("🔍 搜索: 「$q」→ ${if (baseHits.isEmpty()) "无结果（诊断: ${searcher.lastDebug}）" else "${baseHits.size} 条结果"}\n")
-                val readUrls = (userUrls + baseHits.take(2).map { it.url }).distinct().take(4)
+                if (domains.isNotEmpty()) thinking.append("🌐 访问域名: ${domains.joinToString("、")}\n")
+                val searchTerm = if (domains.isNotEmpty()) domains.joinToString(" ") else q
+                val baseHits = runCatching { searcher.searchSuspend(searchTerm, settings.config.value.searchEngine, 6) }.getOrDefault(emptyList())
+                thinking.append("🔍 搜索: 「$searchTerm」→ ${if (baseHits.isEmpty()) "无结果（诊断: ${searcher.lastDebug}）" else "${baseHits.size} 条结果"}\n")
+                val domainFetch = domains.map { if (it.startsWith("http")) it else "https://$it" }
+                val readUrls = (userUrls + domainFetch + baseHits.take(2).map { it.url }).distinct().take(5)
                 if (readUrls.isNotEmpty()) {
                     val baseParas = runCatching { searcher.readPagesSuspend(readUrls, 4) }.getOrDefault(emptyList())
                     thinking.append("📄 读取: ${readUrls.joinToString("、")}\n")
-                    msgs.add(ChatMessage("assistant", "我已访问指定网页并搜索了相关内容。"))
+                    msgs.add(ChatMessage("assistant", "我已访问指定网页/域名并搜索了相关内容。"))
                     msgs.add(ChatMessage("user", "自动联网结果（可继续用 [TOOL] 深挖，或基于此直接作答）：\n" + agentMaterial(q, baseHits, baseParas)))
                 }
                 var answered = false
@@ -416,6 +420,16 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         Regex("https?://\\S+").findAll(s).map { it.value }
             .map { it.trimEnd(',', '.', ')', '>', '」', '】', '。', '，') }
             .filter { it.length > 8 }
+            .distinct().toList()
+
+    /** 从文本里识别裸域名（如 aiit.us.ci、qiyu666.dpdns.org），用于直接抓取该域名本身。 */
+    private fun extractDomains(s: String): List<String> =
+        Regex("[A-Za-z0-9][A-Za-z0-9-]*(?:\\.[A-Za-z0-9-]+)+").findAll(s).map { it.value.lowercase() }
+            .filter { d ->
+                val tld = d.substringAfterLast('.')
+                tld.length >= 2 && tld.all { it in 'a'..'z' } && d.count { it == '.' } >= 1
+            }
+            .filter { it !in listOf("org.example", "com.example", "example.com") }
             .distinct().toList()
 
     fun stop() {
