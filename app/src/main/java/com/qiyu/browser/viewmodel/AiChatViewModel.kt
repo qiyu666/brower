@@ -253,6 +253,18 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val msgs = mutableListOf(ChatMessage("system", agentProtocol(q)), ChatMessage("user", q))
                 if (image != null) msgs.add(ChatMessage("user", "", image))
+                // 基础联网（保证有“搜索结果”）：不靠模型自觉，先强制搜一次 + 读前 2 条喂给模型；模型在循环里可再深挖
+                val baseHits = runCatching { searcher.searchSuspend(q, settings.config.value.searchEngine, 6) }.getOrDefault(emptyList())
+                if (baseHits.isNotEmpty()) {
+                    thinking.append("🔍 搜索: 「$q」→ ${baseHits.size} 条结果\n")
+                    val topUrls = baseHits.take(2).map { it.url }.distinct()
+                    val baseParas = runCatching { searcher.readPagesSuspend(topUrls, 4) }.getOrDefault(emptyList())
+                    if (topUrls.isNotEmpty()) thinking.append("📄 读取: ${topUrls.joinToString("、")}\n")
+                    msgs.add(ChatMessage("assistant", "我已联网搜索并读取了相关页面。"))
+                    msgs.add(ChatMessage("user", "自动联网结果（可继续用 [TOOL] 深挖，或基于此直接作答）：\n" + agentMaterial(q, baseHits, baseParas)))
+                } else {
+                    thinking.append("🔍 搜索: 「$q」→ 无结果（诊断: ${searcher.lastDebug}）\n")
+                }
                 var answered = false
                 for (round in 1..AGENT_MAX_ROUNDS) {
                     val resp = runCatching { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model, msgs) }.getOrDefault("")
@@ -373,6 +385,19 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 else -> "📄 读取: " + args.optString("url").ifBlank { args.optString("urls", "") }
             }).append('\n')
         }
+    }
+
+    /** 把自动联网的搜索结果 + 网页正文拼成喂给模型的素材。 */
+    private fun agentMaterial(q: String, hits: List<WebSearcher.Hit>, paras: List<String>): String {
+        val sb = StringBuilder()
+        sb.append("搜索结果：\n")
+        if (hits.isEmpty()) sb.append("（无结果）\n")
+        hits.forEachIndexed { i, h -> sb.append("[S${i + 1}] ${h.title} <${h.url}>\n") }
+        if (paras.isNotEmpty()) {
+            sb.append("\n网页正文：\n")
+            paras.forEachIndexed { i, p -> sb.append("[P${i + 1}] ${p}\n") }
+        }
+        return sb.toString()
     }
 
     fun stop() {
