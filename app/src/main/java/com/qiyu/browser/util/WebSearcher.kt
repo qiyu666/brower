@@ -194,16 +194,32 @@ class WebSearcher(@Suppress("UNUSED_PARAMETER") context: Context) {
             .replace(Regex("\\s+"), " ").trim()
 
     /** HTML → 纯文本段落。 */
+    private fun deEntities(x: String): String = x
+        .replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+        .replace("&quot;", "\"").replace("&#39;", "'").replace("&#x27;", "'").replace("&#34;", "\"")
+
     private fun htmlToParagraphs(html: String, cap: Int): List<String> {
+        // 先抽 title / meta description 等元信息（SPA/JS 渲染站也能拿到一句概括）
+        val heads = ArrayList<String>()
+        Regex("(?is)<title[^>]*>(.*?)</title>").find(html)?.groupValues?.get(1)?.trim()?.let { if (it.length >= 3) heads.add(deEntities(it)) }
+        Regex("(?is)<meta\\b[^>]*>").findAll(html).forEach { m ->
+            val tag = m.value
+            val key = Regex("(?is)(?:name|property)\\s*=\\s*[\"']([^\"']+)[\"']").find(tag)?.groupValues?.get(1)?.lowercase() ?: ""
+            if (key == "description" || key == "og:description" || key == "og:title" || key == "keywords") {
+                Regex("(?is)content\\s*=\\s*[\"']([^\"']*)[\"']").find(tag)?.groupValues?.get(1)?.trim()?.let { if (it.length >= 4) heads.add(deEntities(it)) }
+            }
+        }
         var s = html
         s = s.replace(Regex("(?is)<script.*?</script>"), " ")
         s = s.replace(Regex("(?is)<style.*?</style>"), " ")
         s = s.replace(Regex("(?is)<link[^>]*>"), " ")
         s = s.replace(Regex("(?is)<meta[^>]*>"), " ")
-        s = s.replace(Regex("(?is)<(br|/p|/div|/li|/tr|/h[1-6]|/article|/section)[^>]*>"), "\n")
+        s = s.replace(Regex("(?is)<(br|/p|/div|/li|/tr|/h[1-6]|/article|/section|/title)[^>]*>"), "\n")
         s = s.replace(Regex("(?s)<[^>]*>"), " ")
-        s = s.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&#x27;", "'")
-        val out = ArrayList<String>(); var total = 0
+        s = deEntities(s)
+        val out = ArrayList<String>()
+        var total = 0
+        for (h in heads.distinct()) { out.add(h); total += h.length; if (out.size >= cap) return out }
         for (line in s.split(Regex("\\n+"))) {
             val t = line.replace(Regex("[ \\t\\u00a0]+"), " ").trim()
             if (t.length < 20) continue
