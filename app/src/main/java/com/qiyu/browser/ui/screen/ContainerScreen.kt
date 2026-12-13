@@ -73,7 +73,7 @@ fun ContainerScreen(onBack: () -> Unit) {
     fun enterInstance(d: ContainerEngine.DistroInfo, key: String) {
         ssh?.close(); ssh = null
         pty?.finish(); pty = null
-        active = (d, key)
+        active = Pair(d, key)
         scope.launch { engine.ensureFakerootAsync(key); engine.provisionSystemEtcAsync(key) }
         val pt = PtyTerminal(context, key)
         pt.onShellFinished = { pty = null; active = null }
