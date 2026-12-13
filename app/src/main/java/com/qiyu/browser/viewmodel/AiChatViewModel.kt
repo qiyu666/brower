@@ -277,8 +277,11 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 if (readUrls.isNotEmpty()) {
                     val baseParas = runCatching { searcher.readPagesSuspend(readUrls, 4) }.getOrDefault(emptyList())
                     thinking.append("📄 读取: ${readUrls.joinToString("、")}\n")
-                    msgs.add(ChatMessage("assistant", "我已访问指定网页/域名并搜索了相关内容。"))
-                    msgs.add(ChatMessage("user", "自动联网结果（可继续用 [TOOL] 深挖，或基于此直接作答）：\n" + agentMaterial(q, baseHits, baseParas)))
+                    val fetchedOk = baseParas.isNotEmpty()
+                    if (!fetchedOk) thinking.append("（未能获取到上述网址/域名的正文，可能站点未上线、被反爬或需登录）\n")
+                    val note = if (fetchedOk) "" else "注意：以下指定的网站/域名未能获取到正文（可能未上线/被反爬/需登录）：${readUrls.joinToString("、")}\n"
+                    msgs.add(ChatMessage("assistant", "我已联网搜索并尝试访问相关内容。"))
+                    msgs.add(ChatMessage("user", "自动联网结果（可继续用 [TOOL] 深挖，或基于此直接作答；网站正文为空就说明未能访问到）：\n$note" + agentMaterial(q, baseHits, baseParas)))
                 }
                 var answered = false
                 for (round in 1..AGENT_MAX_ROUNDS) {
@@ -290,13 +293,14 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                     msgs.add(ChatMessage("assistant", resp))
                     msgs.add(ChatMessage("user", "工具结果：\n" + agentToolResults(calls)))
                 }
-                // 模型一直调到上限 / 或答案里还残留 [TOOL]（解析漏了、没收口）→ 强制出一版干净的完整答案
-                if (!answered) {
+                // 模型一直调到上限 / 或答案残留 [TOOL] / 或只回一句短答案（stub）→ 强制重写完整答案
+                val isStub = full.isBlank() || full.trim().length < 40
+                if (!answered || isStub) {
                     val forced = runCatching {
                         AiClient.chatOnce(p.baseUrl, p.apiKey, p.model,
-                            msgs + ChatMessage("system", "不要调用任何工具（不要输出 [TOOL]）。请基于以上已获取的工具资料，用中文给出一份完整、详细、有条理的回答，必要时标注来源 URL。"))
+                            msgs + ChatMessage("system", "不要调用任何工具（不要输出 [TOOL]）。请基于以上已获取的资料，用中文写一份完整、详细、有条理的回答。若某些网站/域名未能获取到内容，就如实说明「未能访问到该网站内容」，再基于搜索结果/已有知识给出能确定的部分，不要编造。务必写完整，不要只回一句话。"))
                     }.getOrDefault(full)
-                    if (forced.isNotBlank()) full = forced
+                    if (forced.isNotBlank() && forced.trim().length >= full.trim().length) full = forced
                 }
                 if (thinking.isEmpty()) thinking.append("未调用联网工具（基于模型知识直接作答）")
                 reasoning = thinking.toString()
