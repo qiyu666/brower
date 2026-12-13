@@ -23,9 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.wrapContentSize
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontFamily
@@ -205,13 +203,14 @@ fun ContainerScreen(onBack: () -> Unit) {
                         baseReady = baseReady,
                         creating = creating,
                         onDownload = {
-                            if (downloading == d.id || baseReady) return
-                            scope.launch {
-                                downloading = d.id
-                                progress = 0
-                                val ok = engine.downloadAndExtract(d) { p -> main.post { progress = p } }
-                                downloading = null
-                                if (ok) tick++
+                            if (downloading != d.id && !baseReady) {
+                                scope.launch {
+                                    downloading = d.id
+                                    progress = 0
+                                    val ok = engine.downloadAndExtract(d) { p -> main.post { progress = p } }
+                                    downloading = null
+                                    if (ok) tick++
+                                }
                             }
                         },
                         onEnter = { key -> enterInstance(d, key) },
