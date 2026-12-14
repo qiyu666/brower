@@ -91,6 +91,7 @@ class ContainerEngine(context: Context) {
             val key = nextInstanceKey(d)
             val dest = rootfsDir(key)
             val tar = rootfsTar(d.id)
+            if (!tar.exists()) runCatching { fetchRootfsTar(d, onProgress) }
             try {
                 dest.deleteDir()
                 if (tar.exists()) {
@@ -117,18 +118,21 @@ class ContainerEngine(context: Context) {
             if (!File(base, "bin").exists()) return@withContext false
             val dest = rootfsDir(key)
             val tar = rootfsTar(dkey)
+            // 没有本地 tar 就联网补一个（重建最可靠；离线则走复制兜底）
+            if (!tar.exists()) runCatching { fetchRootfsTar(info, onProgress) }
             try {
                 dest.deleteDir()
+                var ok = false
                 if (tar.exists()) {
                     extractTarGz(tar, dest)
                     installNoaudit(dest); installCaBundle(dkey); provisionSystemEtc(dkey)
-                } else {
-                    copyInto(base, dest)
+                    ok = File(dest, "bin/sh").exists()
                 }
+                if (!ok) { deleteDir(dest); copyInto(base, dest); ok = File(dest, "bin/sh").exists() }
                 onProgress(100)
-                File(dest, "bin/sh").exists()
-            } catch (e: Exception) {
-                runCatching { dest.deleteDir() }
+                ok
+            } catch (t: Throwable) {
+                deleteDir(dest)
                 false
             }
         }
