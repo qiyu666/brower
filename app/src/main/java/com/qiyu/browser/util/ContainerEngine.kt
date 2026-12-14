@@ -151,9 +151,11 @@ class ContainerEngine(context: Context) {
 
     /** 实例是否可用（/bin/sh 能解析到）。 */
     /** 实例是否可用（shell 能解析到：/bin/sh 或 /usr/bin/sh；损坏的显示“重新复制”不让进）。 */
+    /** 实例是否可用：rootfs 根结构/ shell 条目在即可（NOFOLLOW——不跟随软链解析到宿主机绝对路径，避免误判为损坏）。 */
     fun isUsable(key: String): Boolean {
         val d = rootfsDir(key)
-        return File(d, "bin/sh").exists() || File(d, "usr/bin/sh").exists()
+        fun nf(p: String) = runCatching { java.nio.file.Files.exists(d.toPath().resolve(p), java.nio.file.LinkOption.NOFOLLOW_LINKS) }.getOrDefault(false)
+        return nf("bin") || nf("usr/bin") || nf("bin/sh") || nf("usr/bin/sh")
     }
 
     /** 容器所在分区剩余可用字节（供创建前磁盘空间检查）。 */
