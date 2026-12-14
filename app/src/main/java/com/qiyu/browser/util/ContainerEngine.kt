@@ -111,33 +111,41 @@ class ContainerEngine(context: Context) {
             }
         }
 
-    /** 把某实例目录清掉后重建（优先重新解包保留 tar，回退保留软链复制）——修复损坏实例。 */
-    suspend fun recreateInstance(key: String, onProgress: (Int) -> Unit = { }): Boolean =
+    /** 重建某实例。返回原因（""=成功；非空=失败原因，供 UI 显示）。依次：本地 tar 重解 → 重新下载 tar 重解 → 保留软链复制。 */
+    suspend fun recreateInstance(key: String, onProgress: (Int) -> Unit = { }): String =
         withContext(Dispatchers.IO) {
             val dkey = instanceKeyOf(key)
-            val info = distros.firstOrNull { it.id == dkey } ?: return@withContext false
+            val info = distros.firstOrNull { it.id == dkey } ?: return@withContext "未知发行版: $dkey"
             val base = rootfsDir(dkey)
-            if (!File(base, "bin").exists()) return@withContext false
+            if (!File(base, "bin").exists()) return@withContext "基础容器 $dkey 未就绪（bin 缺失）"
             val dest = rootfsDir(key)
-            val need = instanceSize(dkey)
-            if (freeSpace() < need) return@withContext false
             val tar = rootfsTar(dkey)
-            // 没有本地 tar 就联网补一个（重建最可靠；离线则走复制兜底）
-            if (!tar.exists()) runCatching { fetchRootfsTar(info, onProgress) }
             try {
-                dest.deleteDir()
-                var ok = false
+                // 1) 本地已有 tar → 重解包
                 if (tar.exists()) {
-                    extractTarGz(tar, dest)
-                    installNoaudit(dest); installCaBundle(dkey); provisionSystemEtc(dkey)
-                    ok = File(dest, "bin/sh").exists() || File(dest, "usr/bin/sh").exists()
+                    dest.deleteDir()
+                    try {
+                        extractTarGz(tar, dest); installNoaudit(dest); installCaBundle(dkey); provisionSystemEtc(dkey)
+                        if (isUsable(key)) { onProgress(100); return@withContext "" }
+                    } catch (e: Exception) { runCatching { dest.deleteDir() } }
+                    runCatching { tar.delete() }   // 本地 tar 解不出可用 → 删掉重下
                 }
-                if (!ok) { dest.deleteDir(); copyInto(base, dest); ok = File(dest, "bin/sh").exists() }
-                onProgress(100)
-                ok
-            } catch (t: Throwable) {
+                // 2) 重新下载 tar → 重解包（最可靠）
+                if (fetchRootfsTar(info, onProgress)) {
+                    dest.deleteDir()
+                    try {
+                        extractTarGz(tar, dest); installNoaudit(dest); installCaBundle(dkey); provisionSystemEtc(dkey)
+                        if (isUsable(key)) { onProgress(100); return@withContext "" }
+                    } catch (e: Exception) { runCatching { dest.deleteDir() } }
+                }
+                // 3) 兜底：保留软链/可执行位复制
                 dest.deleteDir()
-                false
+                copyInto(base, dest)
+                if (isUsable(key)) { onProgress(100); return@withContext "" }
+                "三种方式都未能生成可用 shell（bin/sh、usr/bin/sh 均缺）；可试删除后重新下载基础容器"
+            } catch (t: Throwable) {
+                runCatching { dest.deleteDir() }
+                "异常: " + (t.message ?: t.javaClass.simpleName)
             }
         }
 

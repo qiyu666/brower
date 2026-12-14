@@ -84,9 +84,12 @@ fun ContainerScreen(onBack: () -> Unit) {
     }
     fun recreateOne(key: String) {
         scope.launch {
-            val r = runCatching { engine.recreateInstance(key) }
+            val reason = runCatching { engine.recreateInstance(key) }.getOrNull()
             tick++
-            if (r.getOrNull() != true) main.post { android.widget.Toast.makeText(context, "重新复制失败（基础 rootfs 未就绪或磁盘不足？）", android.widget.Toast.LENGTH_LONG).show() }
+            main.post {
+                if (reason.isNullOrEmpty()) android.widget.Toast.makeText(context, "重新复制完成", android.widget.Toast.LENGTH_SHORT).show()
+                else android.widget.Toast.makeText(context, "重新复制失败: $reason", android.widget.Toast.LENGTH_LONG).show()
+            }
         }
     }
 
