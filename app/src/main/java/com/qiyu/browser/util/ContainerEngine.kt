@@ -263,10 +263,11 @@ class ContainerEngine(context: Context) {
     }
 
     /** 下载 + 解压某发行版 rootfs。onProgress 0..100（IO 线程回调，调用方需切主线程更新 UI）。返回是否成功。 */
-    /** 下载（保留代理回退 + 校验）某发行版 rootfs tar.gz 到可持久化的 rootfsTar(id)。成功返回 true。 */
+    /** 下载（代理回退 + 校验）某发行版 rootfs tar.gz 到可持久化的 rootfsTar(id)。先写 .part，完整+校验通过才原子改名成正式 tar（半截下载不会被误当正式文件）。成功返回 true。 */
     private suspend fun fetchRootfsTar(info: DistroInfo, onProgress: (Int) -> Unit): Boolean {
         val tgz = rootfsTar(info.id)
         tgz.parentFile?.mkdirs()
+        val part = File(tgz.parentFile, tgz.name + ".part")
         for (prefix in proxyPrefixes) {
             try {
                 val conn = URL(prefix + rawBase + info.file).openConnection() as HttpURLConnection
@@ -277,7 +278,7 @@ class ContainerEngine(context: Context) {
                 if (conn.responseCode != 200) continue
                 val total = conn.contentLengthLong
                 conn.inputStream.use { ins ->
-                    tgz.outputStream().use { os ->
+                    part.outputStream().use { os ->
                         val buf = ByteArray(65536)
                         var done = 0L
                         while (true) {
@@ -290,13 +291,19 @@ class ContainerEngine(context: Context) {
                     }
                 }
                 val expected = fetchSha256(prefix, info.file)
-                if (expected != null && sha256Hex(tgz) != expected) {
-                    try { tgz.delete() } catch (_: Exception) {}
+                if (expected != null && sha256Hex(part) != expected) {
+                    runCatching { part.delete() }
                     continue
+                }
+                // 完整 + 校验通过 → 原子改名成正式 tar
+                runCatching { tgz.delete() }
+                if (!part.renameTo(tgz)) {
+                    part.copyTo(tgz, overwrite = true)
+                    runCatching { part.delete() }
                 }
                 return true
             } catch (e: Exception) {
-                try { tgz.delete() } catch (_: Exception) {}
+                runCatching { part.delete() }
             }
         }
         return false
@@ -305,17 +312,27 @@ class ContainerEngine(context: Context) {
     suspend fun downloadAndExtract(info: DistroInfo, onProgress: (Int) -> Unit): Boolean =
         withContext(Dispatchers.IO) {
             val tgz = rootfsTar(info.id)
-            var ok = tgz.exists()
-            if (!ok) ok = fetchRootfsTar(info, onProgress)
-            if (ok) {
+            var ok = false
+            // 最多两次：已有坏 tar（解包失败）会被删掉、下一轮重新下载，一次点就能自愈
+            for (attempt in 1..2) {
+                if (!tgz.exists()) ok = fetchRootfsTar(info, onProgress) else ok = true
+                if (!ok) break
                 val dest = rootfsDir(info.id)
-                dest.deleteDir()
-                extractTarGz(tgz, dest)
-                installNoaudit(dest)
-                installCaBundle(info.id)
-                ensureFakeroot(info.id)
-                provisionSystemEtc(info.id)
-                ok = File(dest, "bin").exists()
+                try {
+                    dest.deleteDir()
+                    extractTarGz(tgz, dest)
+                    installNoaudit(dest)
+                    installCaBundle(info.id)
+                    ensureFakeroot(info.id)
+                    provisionSystemEtc(info.id)
+                    ok = File(dest, "bin").exists()
+                    if (ok) break
+                } catch (e: Exception) {
+                    // tar 损坏/不完整 → 删掉（下一轮重下）；不崩
+                    runCatching { dest.deleteDir() }
+                    runCatching { tgz.delete() }
+                    ok = false
+                }
             }
             ok
         }
