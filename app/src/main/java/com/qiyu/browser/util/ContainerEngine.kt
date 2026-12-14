@@ -128,11 +128,11 @@ class ContainerEngine(context: Context) {
                     installNoaudit(dest); installCaBundle(dkey); provisionSystemEtc(dkey)
                     ok = File(dest, "bin/sh").exists()
                 }
-                if (!ok) { deleteDir(dest); copyInto(base, dest); ok = File(dest, "bin/sh").exists() }
+                if (!ok) { dest.deleteDir(); copyInto(base, dest); ok = File(dest, "bin/sh").exists() }
                 onProgress(100)
                 ok
             } catch (t: Throwable) {
-                deleteDir(dest)
+                dest.deleteDir()
                 false
             }
         }
@@ -250,52 +250,59 @@ class ContainerEngine(context: Context) {
     }
 
     /** 下载 + 解压某发行版 rootfs。onProgress 0..100（IO 线程回调，调用方需切主线程更新 UI）。返回是否成功。 */
-    suspend fun downloadAndExtract(info: DistroInfo, onProgress: (Int) -> Unit): Boolean =
-        withContext(Dispatchers.IO) {
-            val tgzDir = File(app.noBackupFilesDir, "container").apply { mkdirs() }
-            val tgz = File(tgzDir, "rootfs-" + info.id + ".tar.gz")
-            var ok = false
-            // 依次试各代理/直连，哪个能下下来用哪个
-            for (prefix in proxyPrefixes) {
-                try {
-                    val conn = URL(prefix + rawBase + info.file).openConnection() as HttpURLConnection
-                    conn.connectTimeout = 15000
-                    conn.readTimeout = 30000
-                    conn.setRequestProperty("Accept-Encoding", "identity")
-                    conn.connect()
-                    if (conn.responseCode != 200) continue
-                    val total = conn.contentLengthLong
-                    conn.inputStream.use { ins ->
-                        tgz.outputStream().use { os ->
-                            val buf = ByteArray(65536)
-                            var done = 0L
-                            while (true) {
-                                val n = ins.read(buf)
-                                if (n < 0) break
-                                os.write(buf, 0, n)
-                                done += n
-                                if (total > 0) onProgress((done * 100 / total).toInt().coerceIn(0, 100))
-                            }
+    /** 下载（保留代理回退 + 校验）某发行版 rootfs tar.gz 到可持久化的 rootfsTar(id)。成功返回 true。 */
+    private suspend fun fetchRootfsTar(info: DistroInfo, onProgress: (Int) -> Unit): Boolean {
+        val tgz = rootfsTar(info.id)
+        tgz.parentFile?.mkdirs()
+        for (prefix in proxyPrefixes) {
+            try {
+                val conn = URL(prefix + rawBase + info.file).openConnection() as HttpURLConnection
+                conn.connectTimeout = 15000
+                conn.readTimeout = 60000
+                conn.setRequestProperty("Accept-Encoding", "identity")
+                conn.connect()
+                if (conn.responseCode != 200) continue
+                val total = conn.contentLengthLong
+                conn.inputStream.use { ins ->
+                    tgz.outputStream().use { os ->
+                        val buf = ByteArray(65536)
+                        var done = 0L
+                        while (true) {
+                            val n = ins.read(buf)
+                            if (n < 0) break
+                            os.write(buf, 0, n)
+                            done += n
+                            if (total > 0) onProgress((done * 100 / total).toInt().coerceIn(0, 100))
                         }
                     }
-                    // 完整性校验：rootfs 仓库若发布了 <file>.sha256 则校验，不匹配就换下一个代理（防篡改/坏包）
-                    val expected = fetchSha256(prefix, info.file)
-                    if (expected != null && sha256Hex(tgz) != expected) {
-                        try { tgz.delete() } catch (_: Exception) {}
-                        continue
-                    }
-                    val dest = rootfsDir(info.id)
-                    dest.deleteDir()
-                    extractTarGz(tgz, dest)
-                    ok = File(dest, "bin").exists()
-                    installNoaudit(dest)
-                    installCaBundle(info.id)
-                    ensureFakeroot(info.id)
-                    provisionSystemEtc(info.id)
-                    break
-                } catch (e: Exception) {
-                    try { tgz.delete() } catch (_: Exception) {}
                 }
+                val expected = fetchSha256(prefix, info.file)
+                if (expected != null && sha256Hex(tgz) != expected) {
+                    try { tgz.delete() } catch (_: Exception) {}
+                    continue
+                }
+                return true
+            } catch (e: Exception) {
+                try { tgz.delete() } catch (_: Exception) {}
+            }
+        }
+        return false
+    }
+
+    suspend fun downloadAndExtract(info: DistroInfo, onProgress: (Int) -> Unit): Boolean =
+        withContext(Dispatchers.IO) {
+            val tgz = rootfsTar(info.id)
+            var ok = tgz.exists()
+            if (!ok) ok = fetchRootfsTar(info, onProgress)
+            if (ok) {
+                val dest = rootfsDir(info.id)
+                dest.deleteDir()
+                extractTarGz(tgz, dest)
+                installNoaudit(dest)
+                installCaBundle(info.id)
+                ensureFakeroot(info.id)
+                provisionSystemEtc(info.id)
+                ok = File(dest, "bin").exists()
             }
             ok
         }
