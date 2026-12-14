@@ -43,6 +43,14 @@ class ContainerEngine(context: Context) {
 
     /** 保留某发行版 rootfs 的 tar.gz（创建多容器时用“重新解包”重建，最可靠）。 */
     fun rootfsTar(id: String) = File(app.noBackupFilesDir, "container/rootfs-$id.tar.gz")
+    /** 手动递归删（不用 stdlib deleteRecursively/walkBottomUp，它在含软链/异常目录时会抛 AssertionError）。 */
+    private fun File.deleteDir() {
+        if (!exists()) return
+        try {
+            if (isDirectory) listFiles()?.forEach { it.deleteDir() }
+        } catch (t: Throwable) { }
+        runCatching { delete() }
+    }
 
     /** 容器实例键（container/ 下的目录名）对应的发行版类型：基础="debian"，副本="debian-2" → 都是 "debian"。 */
     private fun distroTypeOf(key: String): String = key.replace(Regex("-\\d+$"), "").ifEmpty { key }
@@ -50,7 +58,7 @@ class ContainerEngine(context: Context) {
 
     /** rootfs 已就绪（解出 /bin）即视为可用。 */
     fun isReady(id: String): Boolean = File(rootfsDir(id), "bin").exists()
-    fun deleteContainer(id: String) { rootfsDir(id).deleteRecursively() }
+    fun deleteContainer(id: String) { rootfsDir(id).deleteDir() }
 
     // ---------- 单 rootfs 多容器（同一基础镜像可复制出多个独立实例）----------
 
@@ -84,7 +92,7 @@ class ContainerEngine(context: Context) {
             val dest = rootfsDir(key)
             val tar = rootfsTar(d.id)
             try {
-                dest.deleteRecursively()
+                dest.deleteDir()
                 if (tar.exists()) {
                     extractTarGz(tar, dest)
                     installNoaudit(dest); installCaBundle(d.id); provisionSystemEtc(d.id)
@@ -94,8 +102,8 @@ class ContainerEngine(context: Context) {
                 if (!File(dest, "bin/sh").exists()) throw IllegalStateException("创建后缺少 /bin/sh，请删除该容器后重试")
                 onProgress(100)
                 key
-            } catch (e: Exception) {
-                runCatching { dest.deleteRecursively() }
+            } catch (e: Throwable) {
+                runCatching { dest.deleteDir() }
                 throw e
             }
         }
@@ -110,7 +118,7 @@ class ContainerEngine(context: Context) {
             val dest = rootfsDir(key)
             val tar = rootfsTar(dkey)
             try {
-                dest.deleteRecursively()
+                dest.deleteDir()
                 if (tar.exists()) {
                     extractTarGz(tar, dest)
                     installNoaudit(dest); installCaBundle(dkey); provisionSystemEtc(dkey)
@@ -120,7 +128,7 @@ class ContainerEngine(context: Context) {
                 onProgress(100)
                 File(dest, "bin/sh").exists()
             } catch (e: Exception) {
-                runCatching { dest.deleteRecursively() }
+                runCatching { dest.deleteDir() }
                 false
             }
         }
@@ -167,7 +175,7 @@ class ContainerEngine(context: Context) {
         return "${if (u == 0) v.toLong() else String.format("%.1f", v)} ${units[u]}"
     }
 
-    fun deleteInstance(key: String) { rootfsDir(key).deleteRecursively() }
+    fun deleteInstance(key: String) { rootfsDir(key).deleteDir() }
 
     /**
      * proot 运行时：targetSdk 已降到 28，允许从应用数据目录 execve，
@@ -273,7 +281,7 @@ class ContainerEngine(context: Context) {
                         continue
                     }
                     val dest = rootfsDir(info.id)
-                    dest.deleteRecursively()
+                    dest.deleteDir()
                     extractTarGz(tgz, dest)
                     ok = File(dest, "bin").exists()
                     installNoaudit(dest)
