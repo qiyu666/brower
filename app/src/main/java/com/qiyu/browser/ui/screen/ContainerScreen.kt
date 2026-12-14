@@ -155,7 +155,7 @@ fun ContainerScreen(onBack: () -> Unit) {
                                 runCatching { fieldFocus.requestFocus() }
                                 // toggleSoftInput 有时拉不起来：先 focus、稍等焦点真正落到隐藏输入框，再 showSoftInput
                                 main.postDelayed({
-                                    val target = context.currentFocus ?: p.view(context)
+                                    val target = (context as? android.app.Activity)?.window?.currentFocus ?: p.view(context)
                                     runCatching { im.showSoftInput(target, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }
                                 }, 150)
                             },
