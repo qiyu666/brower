@@ -69,6 +69,10 @@ fun ContainerScreen(onBack: () -> Unit) {
 
     // 进入某容器实例（key = 容器目录名；基础=d.id，副本=d.id-N）
     fun enterInstance(d: ContainerEngine.DistroInfo, key: String) {
+        if (!engine.isUsable(key)) {
+            android.widget.Toast.makeText(context, "该容器已损坏（缺 shell），请先点『重新复制』重建", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
         ssh?.close(); ssh = null
         pty?.finish(); pty = null
         active = Pair(d, key)
@@ -244,6 +248,8 @@ fun ContainerScreen(onBack: () -> Unit) {
     if (createFor != null) {
         val d = createFor!!
         val baseBytes = engine.instanceSize(d.id)
+        val free = engine.freeSpace()
+        val enough = free >= baseBytes
         Dialog(onDismissRequest = { if (!creating) createFor = null }) {
             Card(
                 shape = RoundedCornerShape(16.dp),
@@ -252,11 +258,13 @@ fun ContainerScreen(onBack: () -> Unit) {
             ) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("新建容器", style = MaterialTheme.typography.titleMedium)
-                    Text("会复制整个 rootfs 为一个独立容器，额外占用约 ${engine.humanSize(baseBytes)}（按当前基础容器实际大小）。确定创建？",
+                    Text("会新建一个独立容器，额外占用约 ${engine.humanSize(baseBytes)}（按当前基础容器实际大小）。\n设备剩余可用约 ${engine.humanSize(free)}。",
                         style = MaterialTheme.typography.bodyMedium)
+                    if (!enough) Text("⚠ 剩余空间可能不足，创建可能失败；建议先清理空间或用更小的 Alpine。",
+                        color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         TextButton(onClick = { if (!creating) createFor = null }) { Text("取消") }
-                        Button(onClick = { createOne(d) }, enabled = !creating) { Text(if (creating) "创建中…" else "创建") }
+                        Button(onClick = { createOne(d) }, enabled = !creating && enough) { Text(if (creating) "创建中…" else "创建") }
                     }
                 }
             }

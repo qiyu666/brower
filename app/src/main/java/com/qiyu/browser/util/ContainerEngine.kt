@@ -90,6 +90,8 @@ class ContainerEngine(context: Context) {
             if (!File(src, "bin").exists()) throw IllegalStateException("基础容器未就绪")
             val key = nextInstanceKey(d)
             val dest = rootfsDir(key)
+            val need = instanceSize(d.id)
+            if (freeSpace() < need) throw IllegalStateException("磁盘空间不足（需约 " + humanSize(need) + "，剩余 " + humanSize(freeSpace()) + "），请先清理空间")
             val tar = rootfsTar(d.id)
             if (!tar.exists()) runCatching { fetchRootfsTar(d, onProgress) }
             try {
@@ -100,7 +102,7 @@ class ContainerEngine(context: Context) {
                 } else {
                     copyInto(src, dest)
                 }
-                if (!File(dest, "bin/sh").exists()) throw IllegalStateException("创建后缺少 /bin/sh，请删除该容器后重试")
+                if (!File(dest, "bin/sh").exists() && !File(dest, "usr/bin/sh").exists()) throw IllegalStateException("创建后缺少 shell（/bin/sh 或 /usr/bin/sh），请删除该容器后重试")
                 onProgress(100)
                 key
             } catch (e: Throwable) {
@@ -117,6 +119,8 @@ class ContainerEngine(context: Context) {
             val base = rootfsDir(dkey)
             if (!File(base, "bin").exists()) return@withContext false
             val dest = rootfsDir(key)
+            val need = instanceSize(dkey)
+            if (freeSpace() < need) return@withContext false
             val tar = rootfsTar(dkey)
             // 没有本地 tar 就联网补一个（重建最可靠；离线则走复制兜底）
             if (!tar.exists()) runCatching { fetchRootfsTar(info, onProgress) }
@@ -126,7 +130,7 @@ class ContainerEngine(context: Context) {
                 if (tar.exists()) {
                     extractTarGz(tar, dest)
                     installNoaudit(dest); installCaBundle(dkey); provisionSystemEtc(dkey)
-                    ok = File(dest, "bin/sh").exists()
+                    ok = File(dest, "bin/sh").exists() || File(dest, "usr/bin/sh").exists()
                 }
                 if (!ok) { dest.deleteDir(); copyInto(base, dest); ok = File(dest, "bin/sh").exists() }
                 onProgress(100)
@@ -138,7 +142,16 @@ class ContainerEngine(context: Context) {
         }
 
     /** 实例是否可用（/bin/sh 能解析到）。 */
-    fun isUsable(key: String): Boolean = File(rootfsDir(key), "bin/sh").exists()
+    /** 实例是否可用（shell 能解析到：/bin/sh 或 /usr/bin/sh；损坏的显示“重新复制”不让进）。 */
+    fun isUsable(key: String): Boolean {
+        val d = rootfsDir(key)
+        return File(d, "bin/sh").exists() || File(d, "usr/bin/sh").exists()
+    }
+
+    /** 容器所在分区剩余可用字节（供创建前磁盘空间检查）。 */
+    fun freeSpace(): Long = runCatching {
+        android.os.StatFs(app.filesDir.absolutePath).availableBytes
+    }.getOrDefault(Long.MAX_VALUE)
 
     /** 实例键对应的发行版类型："debian-2" → "debian"。 */
     fun instanceKeyOf(key: String): String = key.replace(Regex("-\\d+$"), "")
