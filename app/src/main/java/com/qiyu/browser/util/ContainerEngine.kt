@@ -169,17 +169,21 @@ class ContainerEngine(context: Context) {
         val s = src.toPath()
         val d = dest.toPath()
         if (java.nio.file.Files.isSymbolicLink(s)) {
-            val t = java.nio.file.Files.readSymbolicLink(s)
-            java.nio.file.Files.deleteIfExists(d)
-            java.nio.file.Files.createSymbolicLink(d, t)
+            runCatching {
+                val t = java.nio.file.Files.readSymbolicLink(s)
+                java.nio.file.Files.deleteIfExists(d)
+                java.nio.file.Files.createSymbolicLink(d, t)
+            }
             return
         }
         if (src.isDirectory) {
-            d.toFile().mkdirs()
-            src.listFiles()?.forEach { copyInto(it, File(dest, it.name)) }
+            runCatching { d.toFile().mkdirs() }
+            src.listFiles()?.forEach { runCatching { copyInto(it, File(dest, it.name)) } }   // 单个文件/软链失败不中断整体
         } else {
-            java.nio.file.Files.copy(s, d, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.COPY_ATTRIBUTES)
-            if (src.canExecute()) d.toFile().setExecutable(true, false)
+            runCatching {
+                java.nio.file.Files.copy(s, d, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.COPY_ATTRIBUTES)
+                if (src.canExecute()) d.toFile().setExecutable(true, false)
+            }
         }
     }
 
