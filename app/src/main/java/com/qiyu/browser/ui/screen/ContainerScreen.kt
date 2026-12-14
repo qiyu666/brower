@@ -83,6 +83,7 @@ fun ContainerScreen(onBack: () -> Unit) {
         seq++
     }
     fun recreateOne(key: String) {
+        main.post { android.widget.Toast.makeText(context, "重新复制中（本地复制/下载 rootfs，可能要几十秒）…", android.widget.Toast.LENGTH_LONG).show() }
         scope.launch {
             val reason = runCatching { engine.recreateInstance(key) }.getOrNull()
             tick++

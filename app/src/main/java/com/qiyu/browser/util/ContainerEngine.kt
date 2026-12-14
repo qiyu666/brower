@@ -111,7 +111,7 @@ class ContainerEngine(context: Context) {
             }
         }
 
-    /** 重建某实例。返回原因（""=成功；非空=失败原因，供 UI 显示）。依次：本地 tar 重解 → 重新下载 tar 重解 → 保留软链复制。 */
+    /** 重建某实例。返回原因（""=成功；非空=失败原因）。顺序：先本地保留软链复制（快/离线）→ 本地 tar 重解 → 重新下载 tar 重解。 */
     suspend fun recreateInstance(key: String, onProgress: (Int) -> Unit = { }): String =
         withContext(Dispatchers.IO) {
             val dkey = instanceKeyOf(key)
@@ -121,16 +121,20 @@ class ContainerEngine(context: Context) {
             val dest = rootfsDir(key)
             val tar = rootfsTar(dkey)
             try {
-                // 1) 本地已有 tar → 重解包
+                // 1) 先本地保留软链/可执行位复制（快、离线，多数够用）
+                dest.deleteDir()
+                copyInto(base, dest)
+                if (isUsable(key)) { onProgress(100); return@withContext "" }
+                // 2) 复制不可用 → 本地 tar 重解
                 if (tar.exists()) {
                     dest.deleteDir()
                     try {
                         extractTarGz(tar, dest); installNoaudit(dest); installCaBundle(dkey); provisionSystemEtc(dkey)
                         if (isUsable(key)) { onProgress(100); return@withContext "" }
                     } catch (e: Exception) { runCatching { dest.deleteDir() } }
-                    runCatching { tar.delete() }   // 本地 tar 解不出可用 → 删掉重下
+                    runCatching { tar.delete() }
                 }
-                // 2) 重新下载 tar → 重解包（最可靠）
+                // 3) 再重新下载 tar → 重解（联网兜底，最可靠）
                 if (fetchRootfsTar(info, onProgress)) {
                     dest.deleteDir()
                     try {
@@ -138,10 +142,6 @@ class ContainerEngine(context: Context) {
                         if (isUsable(key)) { onProgress(100); return@withContext "" }
                     } catch (e: Exception) { runCatching { dest.deleteDir() } }
                 }
-                // 3) 兜底：保留软链/可执行位复制
-                dest.deleteDir()
-                copyInto(base, dest)
-                if (isUsable(key)) { onProgress(100); return@withContext "" }
                 "三种方式都未能生成可用 shell（bin/sh、usr/bin/sh 均缺）；可试删除后重新下载基础容器"
             } catch (t: Throwable) {
                 runCatching { dest.deleteDir() }
