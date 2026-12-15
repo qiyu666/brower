@@ -716,7 +716,7 @@ SSHCFG
     suspend fun provisionSystemEtcAsync(id: String): Boolean = withContext(Dispatchers.IO) { provisionSystemEtc(id) }
 
     /** 供真 PTY 终端（com.termux TerminalSession）调用：proot 可执行路径 + 参数 + 环境。 */
-    /** 确保容器 /etc/passwd、/etc/group 有 uid-0 的 root 记录（否则提示符 \u 显示 "I have no name!"）。纯文件操作、幂等。 */
+    /** 确保容器 /etc/passwd、/etc/group 有 uid-0 的 root 记录（否则提示符用户名显示 "I have no name!"）。纯文件操作、幂等。 */
     private fun ensureRootPasswd(id: String) {
         runCatching {
             val etc = File(rootfsDir(id), "etc")
