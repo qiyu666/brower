@@ -639,10 +639,7 @@ SSHCFG
             QF
             cat > /usr/local/bin/dpkg <<'QF'
             #!/bin/sh
-            c=""
-            for p in /usr/sbin/dpkg /usr/bin/dpkg /bin/dpkg /sbin/dpkg; do [ -x "$p" ] && { c="$p"; break; }; done
-            [ -n "$c" ] || c=/usr/bin/dpkg
-            exec /usr/local/bin/fakeroot "$c" "$@"
+            exec /usr/local/bin/fakeroot /usr/bin/dpkg "$@"
             QF
             chmod +x /usr/local/bin/fakeroot /usr/local/bin/apt-get /usr/local/bin/apt /usr/local/bin/dpkg
             touch /.qiyu-fakeroot2-ok
