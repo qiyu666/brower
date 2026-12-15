@@ -723,11 +723,17 @@ SSHCFG
         installNoaudit(rootfsDir(id))
         val rootfs = rootfsDir(id).absolutePath
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
+        // 优先用 bash：其 \w 会把 $HOME 缩写成 ~（提示符 root@host:~/dir#，对齐 Termux）；无 bash 再退 sh
+        val shellPath = when {
+            File(rootfs, "usr/bin/bash").exists() -> "/usr/bin/bash"
+            File(rootfs, "bin/bash").exists() -> "/bin/bash"
+            else -> "/bin/sh"
+        }
         val args = arrayOf(
             "-0", "-r", rootfs,
             "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
             "-w", "/", "--link2symlink",
-            "/bin/sh", "-l",
+            shellPath, "-l",
         )
         val env = arrayOf(
             "LD_LIBRARY_PATH=/system/lib64:/system/lib",
