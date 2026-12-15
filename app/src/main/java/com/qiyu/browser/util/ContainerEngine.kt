@@ -757,11 +757,14 @@ SSHCFG
             File(rootfs, "bin/bash").exists() -> "/bin/bash"
             else -> "/bin/sh"
         }
+        // 让整条 shell 跑在 fakeroot 下（geteuid 全程返 0 → id 显示 root、apt/dpkg 直接能装）；无 fakeroot 则普通 shell
+        val fr = File(rootfs, "usr/local/bin/fakeroot")
+        val cmd: Array<String> = if (fr.exists()) arrayOf("/usr/local/bin/fakeroot", shellPath, "-l") else arrayOf(shellPath, "-l")
         val args = arrayOf(
             "-0", "-r", rootfs,
             "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
             "-w", "/root", "--link2symlink",
-            shellPath, "-l",
+            *cmd,
         )
         val env = arrayOf(
             "LD_LIBRARY_PATH=/system/lib64:/system/lib",
