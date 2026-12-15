@@ -757,13 +757,20 @@ SSHCFG
             File(rootfs, "bin/bash").exists() -> "/bin/bash"
             else -> "/bin/sh"
         }
-        // 让整条 shell 跑在 fakeroot 下（geteuid 全程返 0 → id 显示 root、apt/dpkg 直接能装）；无 fakeroot 则普通 shell
-        val fr = File(rootfs, "usr/local/bin/fakeroot")
-        val cmd: Array<String> = if (fr.exists()) arrayOf("/usr/local/bin/fakeroot", shellPath, "-l") else arrayOf(shellPath, "-l")
+        // 让整条 shell 跑在 fakeroot 下（geteuid 全程返 0 → id 显示 root、apt/dpkg 直接能装）；
+        // 优先 deb 的 /usr/local/bin/fakeroot，其次 busybox 自带的 /usr/bin/fakeroot（Alpine）；都没有则普通 shell
+        val frDeb = File(rootfs, "usr/local/bin/fakeroot")
+        val frBusybox = File(rootfs, "usr/bin/fakeroot")
+        val frPath = when {
+            frDeb.exists() -> "/usr/local/bin/fakeroot"
+            frBusybox.exists() -> "/usr/bin/fakeroot"
+            else -> ""
+        }
+        val cmd: Array<String> = if (frPath.isNotEmpty()) arrayOf(frPath, shellPath, "-l") else arrayOf(shellPath, "-l")
         val args = arrayOf(
             "-0", "-r", rootfs,
             "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
-            "-w", "/root", "--link2symlink",
+            "-w", "/", "--link2symlink",
             *cmd,
         )
         val env = arrayOf(
@@ -774,7 +781,8 @@ SSHCFG
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "HOME=/root",
             "USER=root",
-            "PS1=\$USER@\\h:\\w\\$ ",
+            "LOGNAME=root",
+            "PS1=root@\\h:\\w\\$ ",
             "TERM=xterm-256color",
             "SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt",
         )
