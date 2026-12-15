@@ -716,11 +716,34 @@ SSHCFG
     suspend fun provisionSystemEtcAsync(id: String): Boolean = withContext(Dispatchers.IO) { provisionSystemEtc(id) }
 
     /** 供真 PTY 终端（com.termux TerminalSession）调用：proot 可执行路径 + 参数 + 环境。 */
+    /** 确保容器 /etc/passwd、/etc/group 有 uid-0 的 root 记录（否则提示符 \u 显示 "I have no name!"）。纯文件操作、幂等。 */
+    private fun ensureRootPasswd(id: String) {
+        runCatching {
+            val etc = File(rootfsDir(id), "etc")
+            if (!etc.exists()) return
+            val pw = File(etc, "passwd")
+            if (pw.exists()) {
+                val txt = pw.readText()
+                if (txt.lines().none { it.startsWith("root:") }) {
+                    pw.appendText((if (txt.isEmpty() || txt.endsWith("\n")) "" else "\n") + "root:x:0:0:root:/root:/bin/sh\n")
+                }
+            }
+            val gr = File(etc, "group")
+            if (gr.exists()) {
+                val txt = gr.readText()
+                if (txt.lines().none { it.startsWith("root:") }) {
+                    gr.appendText((if (txt.isEmpty() || txt.endsWith("\n")) "" else "\n") + "root:x:0:\n")
+                }
+            }
+        }
+    }
+
     fun ptyCommand(id: String): Triple<String, Array<String>, Array<String>> {
         val rt = prootRuntime() ?: return Triple("", arrayOf(), arrayOf())
         val proot = rt.exe.absolutePath
         installCaBundle(id)
         installNoaudit(rootfsDir(id))
+        ensureRootPasswd(id)
         val rootfs = rootfsDir(id).absolutePath
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
         // 优先用 bash：其 \w 会把 $HOME 缩写成 ~（提示符 root@host:~/dir#，对齐 Termux）；无 bash 再退 sh
@@ -743,7 +766,7 @@ SSHCFG
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "HOME=/root",
             "USER=root",
-            "PS1=\\u@\\h:\\w\\$ ",
+            "PS1=\$USER@\\h:\\w\\$ ",
             "TERM=xterm-256color",
             "SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt",
         )
