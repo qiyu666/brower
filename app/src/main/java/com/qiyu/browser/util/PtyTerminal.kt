@@ -50,7 +50,7 @@ class PtyTerminal(private val ctx: Context, instanceKey: String) {
 
     private val viewClient = object : TerminalViewClient {
         override fun onScale(scale: Float) = 1f
-        override fun onSingleTapUp(e: MotionEvent) { /* 单触不做事（键盘改由长按触发） */ }
+        override fun onSingleTapUp(e: MotionEvent) { onTap?.invoke() }   // 单击/长按都唤起软键盘（Termux 终端 View 自己消费触摸，Compose 的 clickable 收不到）
         override fun onLongPress(event: MotionEvent): Boolean {
             onTap?.invoke()
             return true

@@ -79,8 +79,18 @@ fun ContainerScreen(onBack: () -> Unit) {
         scope.launch { engine.ensureFakerootAsync(key); engine.provisionSystemEtcAsync(key) }
         val pt = PtyTerminal(context, key)
         pt.onShellFinished = { pty = null; active = null }
+        pt.onTap = { main.post { showTerminalKeyboard() } }
         pty = pt
         seq++
+    }
+
+    /** 聚焦隐藏输入框并拉起软键盘（终端 View 消费了触摸，只能靠它自己的手势回调到这里）。 */
+    fun showTerminalKeyboard() {
+        runCatching { fieldFocus.requestFocus() }
+        main.postDelayed({
+            val target = (context as? android.app.Activity)?.window?.currentFocus
+            if (target != null) runCatching { im.showSoftInput(target, android.view.inputmethod.InputMethodManager.SHOW_FORCED) }
+        }, 100)
     }
     fun recreateOne(key: String) {
         main.post { android.widget.Toast.makeText(context, "重新复制中（本地复制/下载 rootfs，可能要几十秒）…", android.widget.Toast.LENGTH_LONG).show() }
