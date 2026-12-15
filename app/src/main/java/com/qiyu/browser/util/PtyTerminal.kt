@@ -22,11 +22,14 @@ class PtyTerminal(private val ctx: Context, instanceKey: String) {
     @Volatile var onShellFinished: (() -> Unit)? = null
     // 在终端里单击时回调（用来弹软键盘）
     @Volatile var onTap: (() -> Unit)? = null
+    // 是否已有终端输出（首条提示符出现）——UI 据此显示/隐藏“正在启动”提示
+    @Volatile var hasOutput: Boolean = false
     @Volatile private var currentView: TerminalView? = null
 
     private val sessionClient = object : TerminalSessionClient {
         override fun onTextChanged(changedSession: TerminalSession) {
-            // 有输出→让终端 View 下一帧重绘（实时刷新，否则只有命令结束时才偶然重绘）
+            // 有输出→让终端 View 下一帧重绘；并标记“已启动”（首条提示符出来）
+            hasOutput = true
             currentView?.postInvalidateOnAnimation()
         }
         override fun onTitleChanged(changedSession: TerminalSession) {}

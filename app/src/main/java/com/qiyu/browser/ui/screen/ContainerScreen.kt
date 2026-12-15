@@ -64,6 +64,14 @@ fun ContainerScreen(onBack: () -> Unit) {
     var tick by remember { mutableIntStateOf(0) }
     var createFor by remember { mutableStateOf<ContainerEngine.DistroInfo?>(null) }
     var creating by remember { mutableStateOf(false) }
+    var ptyReady by remember { mutableStateOf(false) }
+    // 进入容器后轮询 pty.hasOutput：首条提示符出来前显示“正在启动”，出来后清除
+    LaunchedEffect(active) {
+        val p = pty ?: return@LaunchedEffect
+        ptyReady = false
+        while (p.isRunning() && !p.hasOutput) kotlinx.coroutines.delay(400)
+        ptyReady = true
+    }
 
     LaunchedEffect(Unit) { tick++ }
 
@@ -155,6 +163,7 @@ fun ContainerScreen(onBack: () -> Unit) {
             active != null && pty != null -> {
             val p = pty!!
             Column(Modifier.fillMaxWidth().background(Color(0xFF000000))) {
+                if (!ptyReady) Text("正在启动容器（首次约 10 秒，请耐心等待）…", color = Color(0xFF999999), modifier = Modifier.padding(10.dp))
                 key(seq) {
                     AndroidView(
                         factory = {
