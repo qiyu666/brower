@@ -726,17 +726,31 @@ SSHCFG
 
     /** alpine(busybox) 缺 /bin/sh 时，跑一次 busybox --install -s 生成 applet 软链（含 /bin/sh）。幂等（已有 /bin/sh 直接跳过）。 */
     fun provisionBusyboxApplets(id: String): Boolean {
-        val rt = prootRuntime() ?: return false
         val rootfs = rootfsDir(id)
-        if (!File(rootfs, "bin/busybox").exists()) return false          // 非 busybox
-        if (File(rootfs, "bin/sh").exists() || File(rootfs, "usr/bin/sh").exists()) return true  // 已有 sh
-        val proot = rt.exe.absolutePath
+        val bb = File(rootfs, "bin/busybox")
+        if (!bb.exists()) return false          // 非 busybox
+        // 1) qiyu tar 里 /bin/busybox 常是 0600（无 +x）→ proot 无法 exec → 先补可执行位（纯文件操作）
+        runCatching { bb.setExecutable(true, false) }
+        // 2) 直接建 /bin/sh → busybox 软链（不依赖 proot），保证 shell 能起
+        val shPath = rootfs.toPath().resolve("bin/sh")
+        runCatching {
+            if (!java.nio.file.Files.exists(shPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                java.nio.file.Files.createSymbolicLink(shPath, java.nio.file.Paths.get("busybox"))
+            }
+        }
+        fun shellOk() = runCatching { java.nio.file.Files.exists(shPath, java.nio.file.LinkOption.NOFOLLOW_LINKS) ||
+            java.nio.file.Files.exists(rootfs.toPath().resolve("usr/bin/sh"), java.nio.file.LinkOption.NOFOLLOW_LINKS) }.getOrDefault(false)
+        // 3) shell 已可用且已装过全部 applet → 幂等退出
+        if (File(rootfs, ".qiyu-bb-ok").exists() || (!runCatching { !File(rootfs, "bin/ls").exists() && !File(rootfs, "usr/bin/ls").exists() }.getOrDefault(true))) {
+            return shellOk()
+        }
+        // 4) proot 跑 busybox --install 生成全部 applet 软链（ls/cat/apk…）
+        val rt = prootRuntime() ?: return shellOk()
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
-        // 无 shell 时用 busybox 的 sh applet 起 shell；busybox --install -s <dir> 在该目录生成所有 applet 软链
         val installCmd = "/bin/busybox --install -s /bin; /bin/busybox --install -s /usr/bin; /bin/busybox --install -s /sbin; /bin/busybox --install -s /usr/sbin"
         return try {
             val p = ProcessBuilder(
-                proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
+                rt.exe.absolutePath, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
                 "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
                 "-w", "/", "--link2symlink",
                 "/bin/busybox", "sh", "-c", installCmd
@@ -752,9 +766,11 @@ SSHCFG
             }.start()
             val done = p.waitFor(60, java.util.concurrent.TimeUnit.SECONDS)
             if (!done) p.destroyForcibly()
-            File(rootfs, "bin/sh").exists() || File(rootfs, "usr/bin/sh").exists()
+            val ok = shellOk()
+            if (ok) runCatching { File(rootfs, ".qiyu-bb-ok").createNewFile() }
+            ok
         } catch (e: Exception) {
-            false
+            shellOk()
         }
     }
 
