@@ -611,17 +611,19 @@ SSHCFG
         val proot = rt.exe.absolutePath
         val rootfs = rootfsDir(id)
         if (!File(rootfs, "bin").exists()) return false
-        if (File(rootfs, ".qiyu-fakeroot-ok").exists()) return true
+        if (File(rootfs, ".qiyu-fakeroot2-ok").exists()) return true
         installCaBundle(id)
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
         val script = """
             set -e
-            [ -f /.qiyu-fakeroot-ok ] && exit 0
             cd /
-            apt-get update -y >/dev/null 2>&1 || true
-            apt-get download fakeroot libfakeroot
-            dpkg -x /fakeroot_*.deb /
-            dpkg -x /libfakeroot_*.deb /
+            if [ ! -x /usr/local/bin/fakeroot ]; then
+                apt-get update -y >/dev/null 2>&1 || true
+                apt-get download fakeroot libfakeroot
+                dpkg -x /fakeroot_*.deb /
+                dpkg -x /libfakeroot_*.deb /
+                rm -f /fakeroot_*.deb /libfakeroot_*.deb
+            fi
             mkdir -p /usr/local/bin
             cat > /usr/local/bin/fakeroot <<'QF'
             #!/bin/sh
@@ -635,9 +637,15 @@ SSHCFG
             #!/bin/sh
             exec /usr/local/bin/fakeroot /usr/bin/apt "$@"
             QF
-            chmod +x /usr/local/bin/fakeroot /usr/local/bin/apt-get /usr/local/bin/apt
-            rm -f /fakeroot_*.deb /libfakeroot_*.deb
-            touch /.qiyu-fakeroot-ok
+            cat > /usr/local/bin/dpkg <<'QF'
+            #!/bin/sh
+            c=""
+            for p in /usr/sbin/dpkg /usr/bin/dpkg /bin/dpkg /sbin/dpkg; do [ -x "$p" ] && { c="$p"; break; }; done
+            [ -n "$c" ] || c=/usr/bin/dpkg
+            exec /usr/local/bin/fakeroot "$c" "$@"
+            QF
+            chmod +x /usr/local/bin/fakeroot /usr/local/bin/apt-get /usr/local/bin/apt /usr/local/bin/dpkg
+            touch /.qiyu-fakeroot2-ok
         """.trimIndent()
         return try {
             val p = ProcessBuilder(
@@ -658,7 +666,7 @@ SSHCFG
             }.start()
             val done = p.waitFor(150, java.util.concurrent.TimeUnit.SECONDS)
             if (!done) p.destroyForcibly()
-            File(rootfs, ".qiyu-fakeroot-ok").exists()
+            File(rootfs, ".qiyu-fakeroot2-ok").exists()
         } catch (e: Exception) {
             false
         }
@@ -755,7 +763,7 @@ SSHCFG
         val args = arrayOf(
             "-0", "-r", rootfs,
             "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
-            "-w", "/", "--link2symlink",
+            "-w", "/root", "--link2symlink",
             shellPath, "-l",
         )
         val env = arrayOf(
