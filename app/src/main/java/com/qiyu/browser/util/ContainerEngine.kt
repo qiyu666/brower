@@ -98,7 +98,7 @@ class ContainerEngine(context: Context) {
                 dest.deleteDir()
                 if (tar.exists()) {
                     extractTarGz(tar, dest)
-                    installNoaudit(dest); installCaBundle(d.id); provisionSystemEtc(d.id)
+                    installNoaudit(dest); installCaBundle(d.id); provisionSystemEtc(d.id); provisionBusyboxApplets(d.id)
                 } else {
                     copyInto(src, dest)
                 }
@@ -132,7 +132,7 @@ class ContainerEngine(context: Context) {
                 if (tar.exists()) {
                     dest.deleteDir()
                     try {
-                        extractTarGz(tar, dest); installNoaudit(dest); installCaBundle(dkey); provisionSystemEtc(dkey)
+                        extractTarGz(tar, dest); installNoaudit(dest); installCaBundle(dkey); provisionSystemEtc(dkey); provisionBusyboxApplets(dkey)
                         if (isUsable(key)) { onProgress(100); return@withContext "" }
                     } catch (e: Exception) { runCatching { dest.deleteDir() } }
                     runCatching { tar.delete() }
@@ -141,7 +141,7 @@ class ContainerEngine(context: Context) {
                 if (fetchRootfsTar(info, onProgress)) {
                     dest.deleteDir()
                     try {
-                        extractTarGz(tar, dest); installNoaudit(dest); installCaBundle(dkey); provisionSystemEtc(dkey)
+                        extractTarGz(tar, dest); installNoaudit(dest); installCaBundle(dkey); provisionSystemEtc(dkey); provisionBusyboxApplets(dkey)
                         if (isUsable(key)) { onProgress(100); return@withContext "" }
                     } catch (e: Exception) { runCatching { dest.deleteDir() } }
                 }
@@ -342,6 +342,7 @@ class ContainerEngine(context: Context) {
                     installCaBundle(info.id)
                     ensureFakeroot(info.id)
                     provisionSystemEtc(info.id)
+                    provisionBusyboxApplets(info.id)
                     ok = File(dest, "bin").exists()
                     if (ok) break
                 } catch (e: Exception) {
@@ -722,6 +723,40 @@ SSHCFG
     }
 
     suspend fun provisionSystemEtcAsync(id: String): Boolean = withContext(Dispatchers.IO) { provisionSystemEtc(id) }
+
+    /** alpine(busybox) 缺 /bin/sh 时，跑一次 busybox --install -s 生成 applet 软链（含 /bin/sh）。幂等（已有 /bin/sh 直接跳过）。 */
+    fun provisionBusyboxApplets(id: String): Boolean {
+        val rt = prootRuntime() ?: return false
+        val rootfs = rootfsDir(id)
+        if (!File(rootfs, "bin/busybox").exists()) return false          // 非 busybox
+        if (File(rootfs, "bin/sh").exists() || File(rootfs, "usr/bin/sh").exists()) return true  // 已有 sh
+        val proot = rt.exe.absolutePath
+        val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
+        // 无 shell 时用 busybox 的 sh applet 起 shell；busybox --install -s <dir> 在该目录生成所有 applet 软链
+        val installCmd = "/bin/busybox --install -s /bin; /bin/busybox --install -s /usr/bin; /bin/busybox --install -s /sbin; /bin/busybox --install -s /usr/sbin"
+        return try {
+            val p = ProcessBuilder(
+                proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
+                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
+                "-w", "/", "--link2symlink",
+                "/bin/busybox", "sh", "-c", installCmd
+            ).apply {
+                val env = environment()
+                env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib"
+                env["PROOT_LOADER"] = rt.loader.absolutePath
+                env["PROOT_LOADER_32"] = rt.loader32.absolutePath
+                env["PROOT_TMP_DIR"] = tmpDir.absolutePath
+                env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                env["HOME"] = "/root"
+                redirectErrorStream(true)
+            }.start()
+            val done = p.waitFor(60, java.util.concurrent.TimeUnit.SECONDS)
+            if (!done) p.destroyForcibly()
+            File(rootfs, "bin/sh").exists() || File(rootfs, "usr/bin/sh").exists()
+        } catch (e: Exception) {
+            false
+        }
+    }
 
     /** 供真 PTY 终端（com.termux TerminalSession）调用：proot 可执行路径 + 参数 + 环境。 */
     /** 确保容器 /etc/passwd、/etc/group 有 uid-0 的 root 记录（否则提示符用户名显示 "I have no name!"）。纯文件操作、幂等。 */
