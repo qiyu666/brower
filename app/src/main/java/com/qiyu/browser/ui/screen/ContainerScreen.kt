@@ -78,7 +78,7 @@ fun ContainerScreen(onBack: () -> Unit) {
     // 进入某容器实例（key = 容器目录名；基础=d.id，副本=d.id-N）
     fun enterInstance(d: ContainerEngine.DistroInfo, key: String) {
         if (!engine.isUsable(key)) {
-            android.widget.Toast.makeText(context, "该容器已损坏（缺 shell），请先点『重新复制』重建", android.widget.Toast.LENGTH_LONG).show()
+            android.widget.Toast.makeText(context, "该容器已损坏（缺 shell），请先点上方『重新下载/重新复制』重建", android.widget.Toast.LENGTH_LONG).show()
             return
         }
         ssh?.close(); ssh = null
@@ -101,13 +101,14 @@ fun ContainerScreen(onBack: () -> Unit) {
     }
 
     fun recreateOne(key: String) {
-        main.post { android.widget.Toast.makeText(context, "重新复制中（本地复制/下载 rootfs，可能要几十秒）…", android.widget.Toast.LENGTH_LONG).show() }
+        val verb = if (key.contains("-")) "重新复制" else "重新下载"
+        main.post { android.widget.Toast.makeText(context, "$verb中（下载/复制 rootfs，可能要几十秒）…", android.widget.Toast.LENGTH_LONG).show() }
         scope.launch {
             val reason = runCatching { engine.recreateInstance(key) }.getOrNull()
             tick++
             main.post {
-                if (reason.isNullOrEmpty()) android.widget.Toast.makeText(context, "重新复制完成", android.widget.Toast.LENGTH_SHORT).show()
-                else android.widget.Toast.makeText(context, "重新复制失败: $reason", android.widget.Toast.LENGTH_LONG).show()
+                if (reason.isNullOrEmpty()) android.widget.Toast.makeText(context, "$verb完成", android.widget.Toast.LENGTH_SHORT).show()
+                else android.widget.Toast.makeText(context, "$verb失败: $reason", android.widget.Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -354,7 +355,7 @@ private fun DistroCard(
                         if (checkUsable(key)) {
                             TextButton(onClick = { onEnter(key) }) { Text(AppStrings.t("container_enter")) }
                         } else {
-                            TextButton(onClick = { onRecreate(key) }) { Text("重新复制") }
+                            TextButton(onClick = { onRecreate(key) }) { Text(if (i == 0) "重新下载" else "重新复制") }
                         }
                         TextButton(onClick = { onDelete(key) }) { Text("删") }
                     }

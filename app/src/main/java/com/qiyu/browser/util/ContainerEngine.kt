@@ -120,12 +120,15 @@ class ContainerEngine(context: Context) {
             if (!File(base, "bin").exists()) return@withContext "基础容器 $dkey 未就绪（bin 缺失）"
             val dest = rootfsDir(key)
             val tar = rootfsTar(dkey)
+            val isBase = key == dkey   // 基础容器损坏 → 不自我拷贝（base 拷到已删的自己会坏），直接（重新）下载；这也会删掉坏 base 释放空间
             try {
-                // 1) 先本地保留软链/可执行位复制（快、离线，多数够用）
-                dest.deleteDir()
-                copyInto(base, dest)
-                if (isUsable(key)) { onProgress(100); return@withContext "" }
-                // 2) 复制不可用 → 本地 tar 重解
+                // 1) 副本：先本地保留软链/可执行位复制（快、离线）；基础容器跳过
+                if (!isBase) {
+                    dest.deleteDir()
+                    copyInto(base, dest)
+                    if (isUsable(key)) { onProgress(100); return@withContext "" }
+                }
+                // 2) （基础坏 / 副本复制失败）→ 本地 tar 重解
                 if (tar.exists()) {
                     dest.deleteDir()
                     try {
@@ -151,11 +154,11 @@ class ContainerEngine(context: Context) {
 
     /** 实例是否可用（/bin/sh 能解析到）。 */
     /** 实例是否可用（shell 能解析到：/bin/sh 或 /usr/bin/sh；损坏的显示“重新复制”不让进）。 */
-    /** 实例是否可用：rootfs 根结构/ shell 条目在即可（NOFOLLOW——不跟随软链解析到宿主机绝对路径，避免误判为损坏）。 */
+    /** 实例是否可用：必须有真正的 shell（/bin/sh 或 /usr/bin/sh，NOFOLLOW 不跟随软链到宿主机）。残缺 rootfs（缺 /bin/sh）→ 不可用、不让人进。 */
     fun isUsable(key: String): Boolean {
         val d = rootfsDir(key)
         fun nf(p: String) = runCatching { java.nio.file.Files.exists(d.toPath().resolve(p), java.nio.file.LinkOption.NOFOLLOW_LINKS) }.getOrDefault(false)
-        return nf("bin") || nf("usr/bin") || nf("bin/sh") || nf("usr/bin/sh")
+        return nf("bin/sh") || nf("usr/bin/sh")
     }
 
     /** 容器所在分区剩余可用字节（供创建前磁盘空间检查）。 */
