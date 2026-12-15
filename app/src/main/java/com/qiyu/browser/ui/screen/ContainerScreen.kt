@@ -147,17 +147,20 @@ fun ContainerScreen(onBack: () -> Unit) {
             Column(Modifier.fillMaxWidth().background(Color(0xFF000000))) {
                 key(seq) {
                     AndroidView(
-                        factory = { p.view(it) },
+                        factory = {
+                            val v = p.view(it)
+                            // 终端 view 不抢焦点，否则会把焦点从隐藏输入框夺走，导致键盘无目标弹不出
+                            runCatching { v.isFocusable = false; v.isFocusableInTouchMode = false }
+                            v
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
                             .clickable {
                                 runCatching { fieldFocus.requestFocus() }
-                                // toggleSoftInput 有时拉不起来：先 focus、稍等焦点真正落到隐藏输入框，再 showSoftInput
                                 main.postDelayed({
-                                    val target = (context as? android.app.Activity)?.window?.currentFocus ?: p.view(context)
-                                    runCatching { im.showSoftInput(target, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }
-                                }, 150)
+                                    runCatching { im.toggleSoftInput(android.view.inputmethod.InputMethodManager.SHOW_FORCED) }
+                                }, 120)
                             },
                         update = { _ -> }
                     )
