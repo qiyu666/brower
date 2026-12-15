@@ -102,13 +102,13 @@ fun ContainerScreen(onBack: () -> Unit) {
 
     fun recreateOne(key: String) {
         val verb = if (key.contains("-")) "重新复制" else "重新下载"
-        main.post { android.widget.Toast.makeText(context, "$verb中（下载/复制 rootfs，可能要几十秒）…", android.widget.Toast.LENGTH_LONG).show() }
+        main.post { android.widget.Toast.makeText(context, "${verb}中（下载/复制 rootfs，可能要几十秒）…", android.widget.Toast.LENGTH_LONG).show() }
         scope.launch {
             val reason = runCatching { engine.recreateInstance(key) }.getOrNull()
             tick++
             main.post {
-                if (reason.isNullOrEmpty()) android.widget.Toast.makeText(context, "$verb完成", android.widget.Toast.LENGTH_SHORT).show()
-                else android.widget.Toast.makeText(context, "$verb失败: $reason", android.widget.Toast.LENGTH_LONG).show()
+                if (reason.isNullOrEmpty()) android.widget.Toast.makeText(context, "${verb}完成", android.widget.Toast.LENGTH_SHORT).show()
+                else android.widget.Toast.makeText(context, "${verb}失败: $reason", android.widget.Toast.LENGTH_LONG).show()
             }
         }
     }
