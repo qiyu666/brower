@@ -159,7 +159,7 @@ fun ContainerScreen(onBack: () -> Unit) {
                             .clickable {
                                 runCatching { fieldFocus.requestFocus() }
                                 main.postDelayed({
-                                    runCatching { im.toggleSoftInput(android.view.inputmethod.InputMethodManager.SHOW_FORCED) }
+                                    runCatching { im.toggleSoftInput(android.view.inputmethod.InputMethodManager.SHOW_FORCED, null) }
                                 }, 120)
                             },
                         update = { _ -> }
