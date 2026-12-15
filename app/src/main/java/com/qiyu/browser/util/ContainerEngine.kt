@@ -737,7 +737,7 @@ SSHCFG
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "HOME=/root",
             "USER=root",
-            "PS1=#",
+            "PS1=\\u@\\h:\\w\\$ ",
             "TERM=xterm-256color",
             "SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt",
         )
