@@ -916,7 +916,11 @@ SSHCFG
                     try {
                         when {
                             type == '5' -> target.mkdirs()
-                            type == '2' -> { if (target.exists()) target.delete(); Os.symlink(link, target.absolutePath) }
+                            type == '2' -> {
+                                if (target.exists()) target.delete()
+                                // 用标准 Java NIO 建软链（可靠）；之前用 Termux 的 Os.symlink(JNI) 在部分设备上不生效→/bin/sh 等软链全丢
+                                runCatching { java.nio.file.Files.createSymbolicLink(target.toPath(), java.nio.file.Paths.get(link)) }
+                            }
                             type == '1' -> {
                                 if (target.exists()) target.delete()
                                 val src = File(dest, link)
