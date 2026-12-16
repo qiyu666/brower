@@ -819,13 +819,9 @@ SSHCFG
         // 让整条 shell 跑在 fakeroot 下（geteuid 全程返 0 → id 显示 root、apt/dpkg 直接能装）；
         // 优先 deb 的 /usr/local/bin/fakeroot，其次 busybox 自带的 /usr/bin/fakeroot（Alpine）；都没有则普通 shell
         val frDeb = File(rootfs, "usr/local/bin/fakeroot")
-        val frBusybox = File(rootfs, "usr/bin/fakeroot")
-        val frPath = when {
-            frDeb.exists() -> "/usr/local/bin/fakeroot"
-            frBusybox.exists() -> "/usr/bin/fakeroot"
-            else -> ""
-        }
-        val cmd: Array<String> = if (frPath.isNotEmpty()) arrayOf(frPath, shellPath, "-l") else arrayOf(shellPath, "-l")
+        // 只有 Debian/Ubuntu 的 /usr/local/bin/fakeroot（→ fakeroot-tcp，TCP，proot 兼容）才套；
+        // alpine 自带的 /usr/bin/fakeroot 是 SYSV IPC 版，proot 不支持 → 会搞崩整个 shell，不套
+        val cmd: Array<String> = if (frDeb.exists()) arrayOf("/usr/local/bin/fakeroot", shellPath, "-l") else arrayOf(shellPath, "-l")
         val args = arrayOf(
             "-0", "-r", rootfs,
             "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
