@@ -357,8 +357,12 @@ private fun DistroCard(
                         }
                         if (checkUsable(key)) {
                             TextButton(onClick = { onEnter(key) }) { Text(AppStrings.t("container_enter")) }
-                        } else {
-                            TextButton(onClick = { onRecreate(key) }) { Text(if (i == 0) "重新下载" else "重新复制") }
+                        } else if (i > 0) {
+                            TextButton(onClick = { onRecreate(key) }) { Text("重新复制") }
+                        }
+                        // 基础容器始终提供「重新下载」（强制重拉源 tar、替换 rootfs），即使“看起来可用”也能刷新
+                        if (i == 0) {
+                            TextButton(onClick = { onRecreate(key) }) { Text("重新下载") }
                         }
                         TextButton(onClick = { onDelete(key) }) { Text("删") }
                     }

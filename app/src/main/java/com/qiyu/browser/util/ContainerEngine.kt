@@ -124,6 +124,7 @@ class ContainerEngine(context: Context) {
             val tar = rootfsTar(dkey)
             val isBase = key == dkey   // 基础容器损坏 → 不自我拷贝（base 拷到已删的自己会坏），直接（重新）下载；这也会删掉坏 base 释放空间
             try {
+                if (isBase) runCatching { tar.delete() }   // 基础“重新下载”=强制从源重下：删本地旧/坏 tar，避免拿旧的
                 // 1) 副本：先本地保留软链/可执行位复制（快、离线）；基础容器跳过
                 if (!isBase) {
                     dest.deleteDir()
