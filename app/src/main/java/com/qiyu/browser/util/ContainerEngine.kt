@@ -523,8 +523,10 @@ SSHCFG
      * 直接改磁盘上的文件（不解 proot）；保留原 codename/路径，只替换官方 host。official 不改动。
      */
     fun applyMirror(id: String, mirrorKey: String) {
-        val base = mirrorBase(mirrorKey)
+        var base = mirrorBase(mirrorKey)
         if (base.isEmpty()) return
+        // alpine 的 aarch64 国内镜像覆盖不全（tsinghua 常 404/抖动、ustc 403）→ 固定用可靠的 aliyun aarch64，不随用户选的镜像走
+        if (!isDebType(id)) base = "https://mirrors.aliyun.com"
         val dir = rootfsDir(id)
         val official = listOf(
             "http://dl-cdn.alpinelinux.org", "https://dl-cdn.alpinelinux.org",
