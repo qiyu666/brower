@@ -114,9 +114,12 @@ fun ContainerScreen(onBack: () -> Unit) {
     }
 
     fun deleteInstance(key: String) {
-        engine.deleteInstance(key)
-        if (active?.second == key) { pty?.finish(); pty = null; active = null }
-        tick++
+        scope.launch {
+            withContext(Dispatchers.IO) { engine.deleteInstance(key) }
+            if (active?.second == key) { pty?.finish(); pty = null; active = null }
+            tick++
+            main.post { android.widget.Toast.makeText(context, "已删除", android.widget.Toast.LENGTH_SHORT).show() }
+        }
     }
     fun createOne(d: ContainerEngine.DistroInfo) {
         creating = true

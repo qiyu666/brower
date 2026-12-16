@@ -47,6 +47,8 @@ class ContainerEngine(context: Context) {
     private fun File.deleteDir() {
         if (!exists()) return
         try {
+            // 软链（含指向目录的）：直接删链接本身，绝不递归进目标（否则会误删 host 文件 / 删不干净）
+            if (java.nio.file.Files.isSymbolicLink(toPath())) { runCatching { delete() }; return }
             if (isDirectory) listFiles()?.forEach { it.deleteDir() }
         } catch (t: Throwable) { }
         runCatching { delete() }
