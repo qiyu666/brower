@@ -391,7 +391,7 @@ class ContainerEngine(context: Context) {
         return try {
             ProcessBuilder(
                 proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
-                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
+                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system", "-b", "/etc/resolv.conf",
                 "-w", "/", "--link2symlink", "/bin/sh"
             ).apply {
                 val env = environment()
@@ -453,7 +453,7 @@ SSHCFG
         return try {
             ProcessBuilder(
                 proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
-                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
+                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system", "-b", "/etc/resolv.conf",
                 "-w", "/", "--link2symlink",
                 "/bin/sh", "-c", script
             ).apply {
@@ -490,7 +490,7 @@ SSHCFG
         return try {
             val p = ProcessBuilder(
                 proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
-                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
+                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system", "-b", "/etc/resolv.conf",
                 "-w", "/", "--link2symlink",
                 "/bin/sh", "-c", script
             ).apply {
@@ -588,7 +588,7 @@ SSHCFG
         return try {
             val p = ProcessBuilder(
                 proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
-                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
+                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system", "-b", "/etc/resolv.conf",
                 "-w", "/", "--link2symlink",
                 "/bin/sh", "-c", cmd
             ).apply {
@@ -656,7 +656,7 @@ SSHCFG
         return try {
             val p = ProcessBuilder(
                 proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
-                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
+                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system", "-b", "/etc/resolv.conf",
                 "-w", "/", "--link2symlink",
                 "/bin/sh", "-c", script
             ).apply {
@@ -705,7 +705,7 @@ SSHCFG
         return try {
             val p = ProcessBuilder(
                 proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
-                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
+                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system", "-b", "/etc/resolv.conf",
                 "-w", "/", "--link2symlink",
                 "/bin/sh", "-c", script
             ).apply {
@@ -756,7 +756,7 @@ SSHCFG
         return try {
             val p = ProcessBuilder(
                 rt.exe.absolutePath, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
-                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
+                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system", "-b", "/etc/resolv.conf",
                 "-w", "/", "--link2symlink",
                 "/bin/busybox", "sh", "-c", installCmd
             ).apply {
@@ -776,6 +776,18 @@ SSHCFG
             ok
         } catch (e: Exception) {
             shellOk()
+        }
+    }
+
+    /** 写可靠 DNS 到容器 /etc/resolv.conf（兜底；proot 已 bind 宿主 /etc/resolv.conf，宿主缺失/空时用这个），否则 apk/apt 解不了镜像域名。幂等。 */
+    fun provisionDns(id: String) {
+        runCatching {
+            val etc = File(rootfsDir(id), "etc")
+            if (!etc.exists()) return
+            val rc = File(etc, "resolv.conf")
+            val cur = if (rc.exists()) rc.readText().trim() else ""
+            if (cur.contains("nameserver")) return   // 已有 DNS 就不动
+            rc.writeText("nameserver 223.5.5.5\nnameserver 119.29.29.29\nnameserver 8.8.8.8\n")
         }
     }
 
@@ -808,6 +820,7 @@ SSHCFG
         installCaBundle(id)
         installNoaudit(rootfsDir(id))
         ensureRootPasswd(id)
+        provisionDns(id)   // 写容器 /etc/resolv.conf 兜底 DNS，apk/apt 才能解镜像域名
         val rootfs = rootfsDir(id).absolutePath
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
         // 优先用 bash：其 \w 会把 $HOME 缩写成 ~（提示符 root@host:~/dir#，对齐 Termux）；无 bash 再退 sh
@@ -824,7 +837,7 @@ SSHCFG
         val cmd: Array<String> = if (isDebType(id) && frDeb.exists()) arrayOf("/usr/local/bin/fakeroot", shellPath, "-l") else arrayOf(shellPath, "-l")
         val args = arrayOf(
             "-0", "-r", rootfs,
-            "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
+            "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system", "-b", "/etc/resolv.conf",
             "-w", "/", "--link2symlink",
             *cmd,
         )
