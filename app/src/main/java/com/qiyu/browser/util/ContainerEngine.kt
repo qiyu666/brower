@@ -801,6 +801,28 @@ SSHCFG
         }
     }
 
+    /**
+     * 给 alpine（非 deb）写“动态”提示符：uid=0 显示 # 、否则 $(不写死)，覆盖 tar 里写死的 \$。
+     *  由 app 写（非重打包 tar），已有容器也能自愈。幂等。
+     */
+    fun provisionShellPrompt(id: String) {
+        if (isDebType(id)) return
+        val p = File(rootfsDir(id), "etc/profile")
+        runCatching {
+            p.parentFile?.mkdirs()
+            // 文件内容：根据 id -u 动态选 # / $（\u@\h:\w 是 busybox 提示符转义）
+            val dollar = "$"
+            val content = StringBuilder()
+                .append("# 提示符随 UID 动态\n")
+                .append("if [ \"").append(dollar).append("(id -u 2>/dev/null)\" = \"0\" ]")
+                .append("; then PS1='\\u@\\h:\\w# '; else PS1='\\u@\\h:\\w").append(dollar).append(" '; fi\n")
+                .append("export PS1\n")
+                .toString()
+            if (p.exists() && p.readText() == content) return
+            p.writeText(content)
+        }
+    }
+
     /** 写可靠 DNS 到容器 /etc/resolv.conf（兜底；proot 已 bind 宿主 /etc/resolv.conf，宿主缺失/空时用这个），否则 apk/apt 解不了镜像域名。幂等。 */    fun provisionDns(id: String) {
         runCatching {
             val etc = File(rootfsDir(id), "etc")
@@ -843,6 +865,7 @@ SSHCFG
         ensureRootPasswd(id)
         provisionDns(id)   // 写容器 /etc/resolv.conf 兜底 DNS，apk/apt 才能解镜像域名
         installRootShim(id)   // alpine: 写 qiyu-rootshim.so + /usr/local/bin/fakeroot(LD_PRELOAD shim) → id 显示 root
+        provisionShellPrompt(id)   // alpine: 写动态提示符（uid=0 → #），覆盖 tar 里写死的 $
         val rootfs = rootfsDir(id).absolutePath
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
         // 优先用 bash：其 \w 会把 $HOME 缩写成 ~（提示符 root@host:~/dir#，对齐 Termux）；无 bash 再退 sh
