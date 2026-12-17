@@ -810,12 +810,15 @@ SSHCFG
         val p = File(rootfsDir(id), "etc/profile")
         runCatching {
             p.parentFile?.mkdirs()
-            // 文件内容：根据 id -u 动态选 # / $（\u@\h:\w 是 busybox 提示符转义）
+            // 文件内容：根据 id -u 动态选 # / $。bs=单个反斜杠，拼出 busybox 提示符转义 \u@\h:\w（避免多层转义把反斜杠多写）
             val dollar = "$"
+            val bs = "\\"
+            val ps1root = "PS1='" + bs + "u@" + bs + "h:" + bs + "w# '"
+            val ps1user = "PS1='" + bs + "u@" + bs + "h:" + bs + "w" + dollar + " '"
             val content = StringBuilder()
                 .append("# 提示符随 UID 动态\n")
                 .append("if [ \"").append(dollar).append("(id -u 2>/dev/null)\" = \"0\" ]")
-                .append("; then PS1='\\u@\\h:\\w# '; else PS1='\\u@\\h:\\w").append(dollar).append(" '; fi\n")
+                .append("; then ").append(ps1root).append("; else ").append(ps1user).append("; fi\n")
                 .append("export PS1\n")
                 .toString()
             if (p.exists() && p.readText() == content) return
