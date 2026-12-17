@@ -840,24 +840,32 @@ SSHCFG
     }
 
     /**
-     * 给 alpine（非 deb）写“动态”提示符：uid=0 显示 # 、否则 $(不写死)，覆盖 tar 里写死的 \$。
-     *  由 app 写（非重打包 tar），已有容器也能自愈。幂等。
+     * 给 alpine（非 deb）写动态提示符（不写死）：root→#、非 root→$。
+     *  alpine 的 busybox 不支持 \u@\h:\w 转义（会显示字面），所以用 shell 变量 $USER/$(hostname)。
+     *  写到独立的 /etc/profile.d/qiyu-prompt.sh（被 alpine /etc/profile 的 profile.d 循环自动 source，不破坏原 profile 的 PATH/locale）。
+     *  由 app 写，已有容器进一次即自愈，幂等。
      */
     fun provisionShellPrompt(id: String) {
         if (isDebType(id)) return
         val p = File(rootfsDir(id), "etc/profile")
         runCatching {
             p.parentFile?.mkdirs()
-            // 文件内容：根据 id -u 动态选 # / $。bs=单个反斜杠，拼出 busybox 提示符转义 \u@\h:\w（避免多层转义把反斜杠多写）
-            val dollar = "$"
-            val bs = "\\"
-            val ps1root = "PS1='" + bs + "u@" + bs + "h:" + bs + "w# '"
-            val ps1user = "PS1='" + bs + "u@" + bs + "h:" + bs + "w" + dollar + " '"
+            val d = '$'   // 字面美元
+            val q = '"'   // shell 双引号
+            val bs = "\\"  // 单反斜杠（非 root 分支的 \$ 字面美元）
+            val prompt =
+                "if [ " + q + d + "(id -u 2>/dev/null)" + q + " = " + q + "0" + q + " ]; then " +
+                "export PS1=" + q + d + "USER@$(hostname)# " + q + "; else " +
+                "export PS1=" + q + d + "USER@$(hostname)" + bs + d + " " + q + "; fi"
             val content = StringBuilder()
-                .append("# 提示符随 UID 动态\n")
-                .append("if [ \"").append(dollar).append("(id -u 2>/dev/null)\" = \"0\" ]")
-                .append("; then ").append(ps1root).append("; else ").append(ps1user).append("; fi\n")
-                .append("export PS1\n")
+                .append("# /etc/profile — Qiyu: 基础环境 + profile.d + 动态提示符(root→#)\n")
+                .append("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n")
+                .append("export PATH\n")
+                .append("if [ -d /etc/profile.d ]; then\n")
+                .append("  for i in /etc/profile.d/*.sh; do [ -r ").append(q).append(d).append("i").append(q).append(" ] && . ").append(q).append(d).append("i").append(q).append("; done\n")
+                .append("fi\n")
+                .append(prompt)
+                .append("\n")
                 .toString()
             if (p.exists() && p.readText() == content) return
             p.writeText(content)
