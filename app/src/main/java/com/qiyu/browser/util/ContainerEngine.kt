@@ -598,6 +598,34 @@ SSHCFG
         }
     }
 
+    /**
+     * 给 deb(Ubuntu/Debian) 容器建 /etc/ld.so.cache：rootfs 构建时没跑 ldconfig，多架构库在 /usr/lib/aarch64-linux-gnu
+     * （loader 默认只搜 /lib、/usr/lib）→ id/apt 等报“cannot open shared object file”。有缓存则跳过（幂等/快）。
+     */
+    fun provisionLdconfig(id: String) {
+        if (!isDebType(id)) return
+        val rootfs = rootfsDir(id)
+        if (File(rootfs, "etc/ld.so.cache").exists()) return
+        val rt = prootRuntime() ?: return
+        val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
+        runCatching {
+            val p = ProcessBuilder(
+                rt.exe.absolutePath, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
+                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system", "-w", "/", "--link2symlink",
+                "/sbin/ldconfig"
+            ).apply {
+                val env = environment()
+                env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib:/usr/local/lib/aarch64-linux-gnu:/usr/lib/aarch64-linux-gnu:/lib/aarch64-linux-gnu:/usr/local/lib:/usr/lib:/lib"
+                env["PROOT_LOADER"] = rt.loader.absolutePath
+                env["PROOT_LOADER_32"] = rt.loader32.absolutePath
+                env["PROOT_TMP_DIR"] = tmpDir.absolutePath
+                env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                redirectErrorStream(true)
+            }.start()
+            if (!p.waitFor(30, java.util.concurrent.TimeUnit.SECONDS)) runCatching { p.destroyForcibly() }
+        }
+    }
+
     /** 容器内更新包索引：deb=apt-get update，apk=apk update。best-effort（离线/超时返回 false）。 */
     fun quickUpdate(id: String): Boolean {
         val rt = prootRuntime() ?: return false
@@ -868,6 +896,7 @@ SSHCFG
         ensureRootPasswd(id)
         provisionDns(id)   // 写容器 /etc/resolv.conf 兜底 DNS，apk/apt 才能解镜像域名
         installRootShim(id)   // alpine: 写 qiyu-rootshim.so + /usr/local/bin/fakeroot(LD_PRELOAD shim) → id 显示 root
+        provisionLdconfig(id)   // deb: 建 /etc/ld.so.cache（多架构库找不到时），幂等
         provisionShellPrompt(id)   // alpine: 写动态提示符（uid=0 → #），覆盖 tar 里写死的 $
         val rootfs = rootfsDir(id).absolutePath
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
@@ -889,7 +918,7 @@ SSHCFG
             *cmd,
         )
         val env = arrayOf(
-            "LD_LIBRARY_PATH=/system/lib64:/system/lib",
+            "LD_LIBRARY_PATH=/system/lib64:/system/lib:/usr/local/lib/aarch64-linux-gnu:/usr/lib/aarch64-linux-gnu:/lib/aarch64-linux-gnu:/usr/local/lib:/usr/lib:/lib",
             "PROOT_LOADER=" + rt.loader.absolutePath,
             "PROOT_LOADER_32=" + rt.loader32.absolutePath,
             "PROOT_TMP_DIR=$tmpDir",
