@@ -577,6 +577,27 @@ SSHCFG
         }
     }
 
+    /**
+     * 给 alpine（非 deb）注入 uid=0 伪装：把 aarch64 musl 的 qiyu-rootshim.so 写进 rootfs/usr/lib/，
+     * 并把 /usr/local/bin/fakeroot 改成“LD_PRELOAD shim”的 wrapper。proot 拿不到真 root，
+     * 用符号替换把 getuid/euid/gid/pwnam 伪装成 root，让 id/whoami/apk 以为自己是 root（同 debian 的 fakeroot-tcp 效果，但不需要守护进程/SYSV）。
+     */
+    fun installRootShim(id: String) {
+        if (isDebType(id)) return
+        val rootfs = rootfsDir(id)
+        if (!rootfs.exists()) return
+        runCatching {
+            val so = File(rootfs, "usr/lib"); so.mkdirs()
+            val soFile = File(so, "qiyu-rootshim.so")
+            app.assets.open("rootshim/qiyu-rootshim.so").use { ins -> soFile.outputStream().use { ins.copyTo(it) } }
+            runCatching { soFile.setExecutable(true, false) }
+            File(rootfs, "usr/local/bin").mkdirs()
+            val fr = File(rootfs, "usr/local/bin/fakeroot")
+            fr.writeText("#!/bin/sh\nexport LD_PRELOAD=/usr/lib/qiyu-rootshim.so\nexec \"\$@\"\n")
+            runCatching { fr.setExecutable(true, false) }
+        }
+    }
+
     /** 容器内更新包索引：deb=apt-get update，apk=apk update。best-effort（离线/超时返回 false）。 */
     fun quickUpdate(id: String): Boolean {
         val rt = prootRuntime() ?: return false
@@ -780,8 +801,7 @@ SSHCFG
         }
     }
 
-    /** 写可靠 DNS 到容器 /etc/resolv.conf（兜底；proot 已 bind 宿主 /etc/resolv.conf，宿主缺失/空时用这个），否则 apk/apt 解不了镜像域名。幂等。 */
-    fun provisionDns(id: String) {
+    /** 写可靠 DNS 到容器 /etc/resolv.conf（兜底；proot 已 bind 宿主 /etc/resolv.conf，宿主缺失/空时用这个），否则 apk/apt 解不了镜像域名。幂等。 */    fun provisionDns(id: String) {
         runCatching {
             val etc = File(rootfsDir(id), "etc")
             if (!etc.exists()) return
@@ -822,6 +842,7 @@ SSHCFG
         installNoaudit(rootfsDir(id))
         ensureRootPasswd(id)
         provisionDns(id)   // 写容器 /etc/resolv.conf 兜底 DNS，apk/apt 才能解镜像域名
+        installRootShim(id)   // alpine: 写 qiyu-rootshim.so + /usr/local/bin/fakeroot(LD_PRELOAD shim) → id 显示 root
         val rootfs = rootfsDir(id).absolutePath
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
         // 优先用 bash：其 \w 会把 $HOME 缩写成 ~（提示符 root@host:~/dir#，对齐 Termux）；无 bash 再退 sh
@@ -830,12 +851,11 @@ SSHCFG
             File(rootfs, "bin/bash").exists() -> "/bin/bash"
             else -> "/bin/sh"
         }
-        // 让整条 shell 跑在 fakeroot 下（geteuid 全程返 0 → id 显示 root、apt/dpkg 直接能装）；
-        // 优先 deb 的 /usr/local/bin/fakeroot，其次 busybox 自带的 /usr/bin/fakeroot（Alpine）；都没有则普通 shell
+        // 让整条 shell 跑在 uid=0 伪装下：/usr/local/bin/fakeroot 存在就套。
+        //  - Debian/Ubuntu：fakeroot-tcp（真实可用）
+        //  - Alpine：installRootShim 写成的 LD_PRELOAD shim wrapper（符号替换 getuid→0，无守护进程/SYSV，proot 下稳）
         val frDeb = File(rootfs, "usr/local/bin/fakeroot")
-        // 只给 deb(debian/ubuntu) 套 fakeroot-tcp（可用）；alpine 的 fakeroot 只有 SYSV 版(proot 下崩)、无 -tcp，
-        // 套了会搞崩整个 shell，所以 alpine 用普通 shell（proot 固有限制，同 proot-distro）
-        val cmd: Array<String> = if (isDebType(id) && frDeb.exists()) arrayOf("/usr/local/bin/fakeroot", shellPath, "-l") else arrayOf(shellPath, "-l")
+        val cmd: Array<String> = if (frDeb.exists()) arrayOf("/usr/local/bin/fakeroot", shellPath, "-l") else arrayOf(shellPath, "-l")
         val args = arrayOf(
             "-0", "-r", rootfs,
             "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
