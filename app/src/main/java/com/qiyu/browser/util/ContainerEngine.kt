@@ -841,7 +841,7 @@ SSHCFG
 
     /**
      * 给 alpine（非 deb）写动态提示符（不写死）：root→#、非 root→$。
-     *  alpine 的 busybox 不支持 \u@\h:\w 转义（会显示字面），所以用 shell 变量 $USER/$(hostname)。
+     *  alpine 的 busybox 不支持 shell 提示符转义(反斜杠-u/@/h/w 序列)，会显示字面，所以用 shell 变量 $USER/$(hostname)。
      *  写到独立的 /etc/profile.d/qiyu-prompt.sh（被 alpine /etc/profile 的 profile.d 循环自动 source，不破坏原 profile 的 PATH/locale）。
      *  由 app 写，已有容器进一次即自愈，幂等。
      */
