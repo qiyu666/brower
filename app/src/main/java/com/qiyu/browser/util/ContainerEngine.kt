@@ -391,7 +391,7 @@ class ContainerEngine(context: Context) {
         return try {
             ProcessBuilder(
                 proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
-                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system", "-b", "/etc/resolv.conf",
+                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
                 "-w", "/", "--link2symlink", "/bin/sh"
             ).apply {
                 val env = environment()
@@ -453,7 +453,7 @@ SSHCFG
         return try {
             ProcessBuilder(
                 proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
-                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system", "-b", "/etc/resolv.conf",
+                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
                 "-w", "/", "--link2symlink",
                 "/bin/sh", "-c", script
             ).apply {
@@ -490,7 +490,7 @@ SSHCFG
         return try {
             val p = ProcessBuilder(
                 proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
-                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system", "-b", "/etc/resolv.conf",
+                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
                 "-w", "/", "--link2symlink",
                 "/bin/sh", "-c", script
             ).apply {
@@ -588,7 +588,7 @@ SSHCFG
         return try {
             val p = ProcessBuilder(
                 proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
-                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system", "-b", "/etc/resolv.conf",
+                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
                 "-w", "/", "--link2symlink",
                 "/bin/sh", "-c", cmd
             ).apply {
@@ -656,7 +656,7 @@ SSHCFG
         return try {
             val p = ProcessBuilder(
                 proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
-                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system", "-b", "/etc/resolv.conf",
+                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
                 "-w", "/", "--link2symlink",
                 "/bin/sh", "-c", script
             ).apply {
@@ -705,7 +705,7 @@ SSHCFG
         return try {
             val p = ProcessBuilder(
                 proot, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
-                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system", "-b", "/etc/resolv.conf",
+                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
                 "-w", "/", "--link2symlink",
                 "/bin/sh", "-c", script
             ).apply {
@@ -756,7 +756,7 @@ SSHCFG
         return try {
             val p = ProcessBuilder(
                 rt.exe.absolutePath, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
-                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system", "-b", "/etc/resolv.conf",
+                "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
                 "-w", "/", "--link2symlink",
                 "/bin/busybox", "sh", "-c", installCmd
             ).apply {
@@ -837,7 +837,7 @@ SSHCFG
         val cmd: Array<String> = if (isDebType(id) && frDeb.exists()) arrayOf("/usr/local/bin/fakeroot", shellPath, "-l") else arrayOf(shellPath, "-l")
         val args = arrayOf(
             "-0", "-r", rootfs,
-            "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system", "-b", "/etc/resolv.conf",
+            "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system",
             "-w", "/", "--link2symlink",
             *cmd,
         )
