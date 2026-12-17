@@ -525,8 +525,9 @@ SSHCFG
     fun applyMirror(id: String, mirrorKey: String) {
         var base = mirrorBase(mirrorKey)
         if (base.isEmpty()) return
-        // alpine 的 aarch64 国内镜像覆盖不全（tsinghua 常 404/抖动、ustc 403）→ 固定用可靠的 aliyun aarch64，不随用户选的镜像走
-        if (!isDebType(id)) base = "https://mirrors.aliyun.com"
+        // alpine 的 aarch64 国内镜像覆盖不全（tsinghua 常 404/抖动、ustc 403）→ 固定用 aliyun aarch64，不随用户选的镜像走
+        // 用 http://（非 https）：proot 容器里 apk 做 HTTPS/TLS 常报 "temporary error"，http 直接拉最稳（aliyun/dl-cdn http 都 200）
+        if (!isDebType(id)) base = "http://mirrors.aliyun.com"
         val dir = rootfsDir(id)
         val official = listOf(
             "http://dl-cdn.alpinelinux.org", "https://dl-cdn.alpinelinux.org",
