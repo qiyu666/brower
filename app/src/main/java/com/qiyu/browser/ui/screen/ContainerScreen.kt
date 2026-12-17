@@ -53,8 +53,9 @@ fun ContainerScreen(onBack: () -> Unit) {
     val fieldFocus = remember { FocusRequester() }
     var input by remember { mutableStateOf("") }
 
-    var downloading by remember { mutableStateOf<String?>(null) }
-    var progress by remember { mutableStateOf(0) }
+    var downloadingIds by remember { mutableStateOf(mutableSetOf<String>()) }
+    var dlProgress by remember { mutableStateOf(mutableMapOf<String, Int>()) }
+    var dlSpeed by remember { mutableStateOf(mutableMapOf<String, Long>()) }
     var active by remember { mutableStateOf<Pair<ContainerEngine.DistroInfo, String>?>(null) }
     var pty by remember { mutableStateOf<PtyTerminal?>(null) }
     var ssh by remember { mutableStateOf<SshContainer?>(null) }
@@ -124,7 +125,7 @@ fun ContainerScreen(onBack: () -> Unit) {
     fun createOne(d: ContainerEngine.DistroInfo) {
         creating = true
         scope.launch {
-            val r = runCatching { engine.createInstance(d) { p -> main.post { progress = p } } }
+            val r = runCatching { engine.createInstance(d) { p, _ -> main.post { dlProgress[d.id] = p } } }
             creating = false
             createFor = null
             tick++
@@ -246,17 +247,19 @@ fun ContainerScreen(onBack: () -> Unit) {
                         distro = d,
                         instances = instances,
                         activeKey = activeKey,
-                        isDl = downloading == d.id,
-                        progress = progress,
+                        isDl = downloadingIds.contains(d.id),
+                        progress = dlProgress[d.id] ?: 0,
+                        speedBps = dlSpeed[d.id] ?: 0L,
                         baseReady = baseReady,
                         creating = creating,
                         onDownload = {
-                            if (downloading != d.id && !baseReady) {
+                            if (!downloadingIds.contains(d.id) && !baseReady) {
                                 scope.launch {
-                                    downloading = d.id
-                                    progress = 0
-                                    val ok = engine.downloadAndExtract(d) { p -> main.post { progress = p } }
-                                    downloading = null
+                                    downloadingIds += d.id
+                                    dlProgress[d.id] = 0
+                                    dlSpeed[d.id] = 0L
+                                    val ok = engine.downloadAndExtract(d) { p, sp -> main.post { dlProgress[d.id] = p; dlSpeed[d.id] = sp } }
+                                    downloadingIds -= d.id
                                     if (ok) tick++
                                 }
                             }
@@ -307,6 +310,13 @@ fun ContainerScreen(onBack: () -> Unit) {
     }
 }
 
+/** 字节/秒 格式化成人类可读（xx KB/s 或 x.x MB/s）。 */
+private fun fmtSpeed(bps: Long): String {
+    if (bps <= 0) return ""
+    return if (bps >= 1024L * 1024L) "%.1f MB/s".format(bps / 1048576.0)
+    else "%.0f KB/s".format(bps / 1024.0)
+}
+
 @Composable
 private fun DistroCard(
     distro: ContainerEngine.DistroInfo,
@@ -314,6 +324,7 @@ private fun DistroCard(
     activeKey: String?,
     isDl: Boolean,
     progress: Int,
+    speedBps: Long,
     baseReady: Boolean,
     creating: Boolean,
     onDownload: () -> Unit,
@@ -336,7 +347,9 @@ private fun DistroCard(
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
                 }
                 when {
-                    isDl -> Text(AppStrings.t("container_downloading").replace("{p}", progress.toString()),
+                    isDl -> Text(
+                        AppStrings.t("container_downloading").replace("{p}", progress.toString())
+                            + (if (speedBps > 0) "  ·  " + fmtSpeed(speedBps) else ""),
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                     else -> Text("${instances.size} 个容器", style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))

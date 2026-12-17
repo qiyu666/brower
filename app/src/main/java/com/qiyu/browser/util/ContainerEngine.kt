@@ -86,7 +86,7 @@ class ContainerEngine(context: Context) {
     }
 
     /** 创建新实例：优先重新解包保留的 rootfs tar.gz（与基础容器完全一致，最可靠）；无则回退到保留软链/可执行位的递归复制。IO 线程。 */
-    suspend fun createInstance(d: DistroInfo, onProgress: (Int) -> Unit = { }): String =
+    suspend fun createInstance(d: DistroInfo, onProgress: (Int, Long) -> Unit = { _, _ -> }): String =
         withContext(Dispatchers.IO) {
             val src = rootfsDir(d.id)
             if (!File(src, "bin").exists()) throw IllegalStateException("基础容器未就绪")
@@ -105,7 +105,7 @@ class ContainerEngine(context: Context) {
                     copyInto(src, dest)
                 }
                 if (!File(dest, "bin/sh").exists() && !File(dest, "usr/bin/sh").exists()) throw IllegalStateException("创建后缺少 shell（/bin/sh 或 /usr/bin/sh），请删除该容器后重试")
-                onProgress(100)
+                onProgress(100, 0L)
                 key
             } catch (e: Throwable) {
                 runCatching { dest.deleteDir() }
@@ -114,7 +114,7 @@ class ContainerEngine(context: Context) {
         }
 
     /** 重建某实例。返回原因（""=成功；非空=失败原因）。顺序：先本地保留软链复制（快/离线）→ 本地 tar 重解 → 重新下载 tar 重解。 */
-    suspend fun recreateInstance(key: String, onProgress: (Int) -> Unit = { }): String =
+    suspend fun recreateInstance(key: String, onProgress: (Int, Long) -> Unit = { _, _ -> }): String =
         withContext(Dispatchers.IO) {
             val dkey = instanceKeyOf(key)
             val info = distros.firstOrNull { it.id == dkey } ?: return@withContext "未知发行版: $dkey"
@@ -129,14 +129,14 @@ class ContainerEngine(context: Context) {
                 if (!isBase) {
                     dest.deleteDir()
                     copyInto(base, dest)
-                    if (isUsable(key)) { onProgress(100); return@withContext "" }
+                    if (isUsable(key)) { onProgress(100, 0L); return@withContext "" }
                 }
                 // 2) （基础坏 / 副本复制失败）→ 本地 tar 重解
                 if (tar.exists()) {
                     dest.deleteDir()
                     try {
                         extractTarGz(tar, dest); installNoaudit(dest); installCaBundle(dkey); provisionSystemEtc(dkey); provisionBusyboxApplets(dkey)
-                        if (isUsable(key)) { onProgress(100); return@withContext "" }
+                        if (isUsable(key)) { onProgress(100, 0L); return@withContext "" }
                     } catch (e: Exception) { runCatching { dest.deleteDir() } }
                     runCatching { tar.delete() }
                 }
@@ -145,7 +145,7 @@ class ContainerEngine(context: Context) {
                     dest.deleteDir()
                     try {
                         extractTarGz(tar, dest); installNoaudit(dest); installCaBundle(dkey); provisionSystemEtc(dkey); provisionBusyboxApplets(dkey)
-                        if (isUsable(key)) { onProgress(100); return@withContext "" }
+                        if (isUsable(key)) { onProgress(100, 0L); return@withContext "" }
                     } catch (e: Exception) { runCatching { dest.deleteDir() } }
                 }
                 "三种方式都未能生成可用 shell（bin/sh、usr/bin/sh 均缺）；可试删除后重新下载基础容器"
@@ -284,7 +284,7 @@ class ContainerEngine(context: Context) {
 
     /** 下载 + 解压某发行版 rootfs。onProgress 0..100（IO 线程回调，调用方需切主线程更新 UI）。返回是否成功。 */
     /** 下载（代理回退 + 校验）某发行版 rootfs tar.gz 到可持久化的 rootfsTar(id)。先写 .part，完整+校验通过才原子改名成正式 tar（半截下载不会被误当正式文件）。成功返回 true。 */
-    private suspend fun fetchRootfsTar(info: DistroInfo, onProgress: (Int) -> Unit): Boolean {
+    private suspend fun fetchRootfsTar(info: DistroInfo, onProgress: (Int, Long) -> Unit): Boolean {
         val tgz = rootfsTar(info.id)
         tgz.parentFile?.mkdirs()
         val part = File(tgz.parentFile, tgz.name + ".part")
@@ -301,12 +301,22 @@ class ContainerEngine(context: Context) {
                     part.outputStream().use { os ->
                         val buf = ByteArray(65536)
                         var done = 0L
+                        var lastReportT = System.currentTimeMillis()
+                        var lastReportDone = 0L
+                        var speed = 0L
                         while (true) {
                             val n = ins.read(buf)
                             if (n < 0) break
                             os.write(buf, 0, n)
                             done += n
-                            if (total > 0) onProgress((done * 100 / total).toInt().coerceIn(0, 100))
+                            val now = System.currentTimeMillis()
+                            if (now - lastReportT >= 250) {
+                                val dt = now - lastReportT
+                                if (dt > 0) speed = (done - lastReportDone) * 1000L / dt
+                                lastReportT = now; lastReportDone = done
+                            }
+                            val p = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else 0
+                            onProgress(p, speed)
                         }
                     }
                 }
@@ -329,7 +339,7 @@ class ContainerEngine(context: Context) {
         return false
     }
 
-    suspend fun downloadAndExtract(info: DistroInfo, onProgress: (Int) -> Unit): Boolean =
+    suspend fun downloadAndExtract(info: DistroInfo, onProgress: (Int, Long) -> Unit): Boolean =
         withContext(Dispatchers.IO) {
             val tgz = rootfsTar(info.id)
             var ok = false
