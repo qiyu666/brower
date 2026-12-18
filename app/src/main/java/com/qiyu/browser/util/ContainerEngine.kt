@@ -740,6 +740,7 @@ SSHCFG
 
     /** 非阻塞入口（UI 侧调用）：切到 IO 线程跑 ensureFakeroot，避免主线程 ANR。 */
     suspend fun ensureFakerootAsync(id: String): Boolean = withContext(Dispatchers.IO) { ensureFakeroot(id) }
+    suspend fun provisionLdconfigAsync(id: String) = withContext(Dispatchers.IO) { provisionLdconfig(id) }
 
     /**
      * 补全 /etc 系统组（幂等）：旧 rootfs 只有 root 且无 gshadow/shadow，passwd 包 postinst 会 groupadd shadow
@@ -914,7 +915,6 @@ SSHCFG
         ensureRootPasswd(id)
         provisionDns(id)   // 写容器 /etc/resolv.conf 兜底 DNS，apk/apt 才能解镜像域名
         installRootShim(id)   // alpine: 写 qiyu-rootshim.so + /usr/local/bin/fakeroot(LD_PRELOAD shim) → id 显示 root
-        provisionLdconfig(id)   // deb: 建 /etc/ld.so.cache（多架构库找不到时），幂等
         provisionShellPrompt(id)   // alpine: 写动态提示符（uid=0 → #），覆盖 tar 里写死的 $
         val rootfs = rootfsDir(id).absolutePath
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }

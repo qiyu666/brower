@@ -67,6 +67,7 @@ fun ContainerScreen(onBack: () -> Unit) {
     var createFor by remember { mutableStateOf<ContainerEngine.DistroInfo?>(null) }
     var creating by remember { mutableStateOf(false) }
     var ptyReady by remember { mutableStateOf(false) }
+    val lastEnterAt = remember { longArrayOf(0L) }   // 防连点：几百 ms 内重复“进入”忽略，避免连开多个 proot 崩溃
     // 进入容器后轮询 pty.hasOutput：首条提示符出来前显示“正在启动”，出来后清除
     LaunchedEffect(active) {
         val p = pty ?: return@LaunchedEffect
@@ -79,6 +80,9 @@ fun ContainerScreen(onBack: () -> Unit) {
 
     // 进入某容器实例（key = 容器目录名；基础=d.id，副本=d.id-N）
     fun enterInstance(d: ContainerEngine.DistroInfo, key: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastEnterAt[0] < 400) return   // 防连点：400ms 内重复点忽略
+        lastEnterAt[0] = now
         if (!engine.isUsable(key)) {
             android.widget.Toast.makeText(context, "该容器已损坏（缺 shell），请先点上方『重新下载/重新复制』重建", android.widget.Toast.LENGTH_LONG).show()
             return
@@ -86,7 +90,7 @@ fun ContainerScreen(onBack: () -> Unit) {
         ssh?.close(); ssh = null
         pty?.finish(); pty = null
         active = Pair(d, key)
-        scope.launch { engine.ensureFakerootAsync(key); engine.provisionSystemEtcAsync(key) }
+        scope.launch { engine.ensureFakerootAsync(key); engine.provisionSystemEtcAsync(key); engine.provisionLdconfigAsync(key) }
         val pt = PtyTerminal(context, key)
         pt.onShellFinished = { pty = null; active = null }
         pt.onTap = {
