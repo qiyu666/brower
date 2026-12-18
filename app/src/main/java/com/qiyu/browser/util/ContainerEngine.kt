@@ -214,6 +214,31 @@ class ContainerEngine(context: Context) {
 
     fun deleteInstance(key: String) { rootfsDir(key).deleteDir() }
 
+    /** 清理容器里的"垃圾"(失败的 .deb 残留、apt 缓存、半配置包) 并修复 dpkg 状态。host 侧起 proot 跑一条 shell(rm/清理不依赖 root, 不用 fakeroot)。返回是否执行成功。 */
+    fun cleanOrRepair(id: String): Boolean {
+        val rootfs = rootfsDir(id); val rt = prootRuntime() ?: return false
+        if (!rootfs.exists()) return false
+        val script = if (isDebType(id))
+            "rm -f /var/cache/apt/archives/*.deb /etc/apt/*.deb /usr/src/*.deb 2>/dev/null; apt-get clean >/dev/null 2>&1; dpkg --configure -a >/dev/null 2>&1; echo qiyu-ok"
+        else
+            "rm -f /var/tmp/apk/*.apk /root/*.apk 2>/dev/null; echo qiyu-ok"
+        val p = ProcessBuilder(
+            rt.exe.absolutePath, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
+            "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system", "-w", "/", "--link2symlink",
+            "/bin/sh", "-c", script
+        ).apply {
+            val env = environment()
+            env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib:/usr/lib/aarch64-linux-gnu:/usr/lib:/lib"
+            env["PROOT_LOADER"] = rt.loader.absolutePath
+            env["PROOT_LOADER_32"] = rt.loader32.absolutePath
+            environment(env.toMap())
+        }
+        return try {
+            val out = p.start().use { it.inputStream.readBytes().decodeToString() }
+            out.contains("qiyu-ok")
+        } catch (e: Exception) { false }
+    }
+
     /**
      * proot 运行时：targetSdk 已降到 28，允许从应用数据目录 execve，
      * 故把 Termux 的 proot + loader + 运行库从 assets 解压到 filesDir 后直接执行。
@@ -545,6 +570,7 @@ SSHCFG
             "http://security.debian.org", "https://security.debian.org",
             "http://archive.ubuntu.com", "https://archive.ubuntu.com",
             "http://security.ubuntu.com", "https://security.ubuntu.com",
+            "http://ports.ubuntu.com", "https://ports.ubuntu.com",
             "http://mirrors.aliyun.com", "https://mirrors.aliyun.com",
             "http://mirrors.tuna.tsinghua.edu.cn", "https://mirrors.tuna.tsinghua.edu.cn",
             "http://mirrors.ustc.edu.cn", "https://mirrors.ustc.edu.cn"
@@ -559,8 +585,9 @@ SSHCFG
             if (apk.exists()) apk.writeText(rw(apk.readText()))
             val apt = File(dir, "etc/apt/sources.list")
             if (apt.exists()) apt.writeText(rw(apt.readText()))
+            // 同时改 .list 和 deb822 的 .sources(Ubuntu 24.04 用 /etc/apt/sources.list.d/ubuntu.sources)。
             File(dir, "etc/apt/sources.list.d").listFiles()?.forEach { f ->
-                if (f.isFile && f.name.endsWith(".list")) f.writeText(rw(f.readText()))
+                if (f.isFile && (f.name.endsWith(".list") || f.name.endsWith(".sources"))) f.writeText(rw(f.readText()))
             }
         } catch (e: Exception) {
         }
