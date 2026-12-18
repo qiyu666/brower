@@ -231,8 +231,11 @@ class ContainerEngine(context: Context) {
         env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib:/usr/lib/aarch64-linux-gnu:/usr/lib:/lib"
         env["PROOT_LOADER"] = rt.loader.absolutePath
         env["PROOT_LOADER_32"] = rt.loader32.absolutePath
+        p.redirectErrorStream(true)
         return try {
-            val out = p.start().use { it.inputStream.readBytes().decodeToString() }
+            val proc = p.start()
+            val out = proc.inputStream.readBytes().decodeToString()
+            proc.destroy()
             out.contains("qiyu-ok")
         } catch (e: Exception) { false }
     }
