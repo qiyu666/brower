@@ -72,6 +72,7 @@ fun ContainerOnboarding(onDone: () -> Unit) {
     var distro by remember { mutableStateOf<ContainerEngine.DistroInfo?>(null) }
     var mirror by remember { mutableStateOf("official") }
     var progress by remember { mutableIntStateOf(0) }
+    var speed by remember { mutableLongStateOf(0) }
     var updating by remember { mutableStateOf(false) }
     var done2 by remember { mutableStateOf(false) }
     var tick by remember { mutableIntStateOf(0) }
@@ -90,7 +91,7 @@ fun ContainerOnboarding(onDone: () -> Unit) {
         msg = null
         scope.launch {
             if (!engine.isReady(d.id)) {
-                val ok = engine.downloadAndExtract(d) { p -> main.post { progress = p } }
+                val ok = engine.downloadAndExtract(d) { p, sp -> main.post { progress = p; speed = sp } }
                 if (!ok) { updating = false; msg = "!" + AppStrings.t("ob_fail"); return@launch }
             }
             withContext(Dispatchers.IO) { engine.applyMirror(d.id, mirror) }
@@ -222,7 +223,11 @@ fun ContainerOnboarding(onDone: () -> Unit) {
                                     if (progress in 1..99) {
                                         LinearProgressIndicator(progress = { progress / 100f }, Modifier.fillMaxWidth())
                                         Spacer(Modifier.height(6.dp))
-                                        Text(AppStrings.t("container_downloading").replace("{p}", progress.toString()),
+                                        Text(
+                                            AppStrings.t("container_downloading").replace("{p}", progress.toString()) +
+                                                (if (speed > 0) "  ·  " +
+                                                    (if (speed >= 1048576L) "%.1f MB/s".format(speed / 1048576.0)
+                                                     else "%.0f KB/s".format(speed / 1024.0)) else ""),
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.primary)
                                     } else {
