@@ -72,7 +72,7 @@ fun ContainerOnboarding(onDone: () -> Unit) {
     var distro by remember { mutableStateOf<ContainerEngine.DistroInfo?>(null) }
     var mirror by remember { mutableStateOf("official") }
     var progress by remember { mutableIntStateOf(0) }
-    var speed by remember { mutableLongStateOf(0) }
+    var speed by remember { mutableStateOf(0L) }
     var updating by remember { mutableStateOf(false) }
     var done2 by remember { mutableStateOf(false) }
     var tick by remember { mutableIntStateOf(0) }
