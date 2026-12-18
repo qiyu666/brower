@@ -226,11 +226,13 @@ class ContainerEngine(context: Context) {
             rt.exe.absolutePath, "-0", "--kill-on-exit", "-r", rootfs.absolutePath,
             "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system", "-w", "/", "--link2symlink",
             "/bin/sh", "-c", script
-        )
-        val env = p.environment() as MutableMap<String, String>
-        env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib:/usr/lib/aarch64-linux-gnu:/usr/lib:/lib"
-        env["PROOT_LOADER"] = rt.loader.absolutePath
-        env["PROOT_LOADER_32"] = rt.loader32.absolutePath
+        ).apply {
+            val env = environment()
+            env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib:/usr/lib/aarch64-linux-gnu:/usr/lib:/lib"
+            env["PROOT_LOADER"] = rt.loader.absolutePath
+            env["PROOT_LOADER_32"] = rt.loader32.absolutePath
+            environment(env.toMap())
+        }
         return try {
             val out = p.start().use { it.inputStream.readBytes().decodeToString() }
             out.contains("qiyu-ok")
