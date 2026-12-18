@@ -680,7 +680,7 @@ SSHCFG
         val proot = rt.exe.absolutePath
         val rootfs = rootfsDir(id)
         if (!File(rootfs, "bin").exists()) return false
-        if (File(rootfs, ".qiyu-fakeroot2-ok").exists()) return true
+        if (File(rootfs, ".qiyu-fakeroot3-ok").exists()) return true
         installCaBundle(id)
         val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
         val script = """
@@ -698,20 +698,11 @@ SSHCFG
             #!/bin/sh
             exec /usr/bin/fakeroot-tcp "$@"
             QF
-            cat > /usr/local/bin/apt-get <<'QF'
-            #!/bin/sh
-            exec /usr/local/bin/fakeroot /usr/bin/apt-get "$@"
-            QF
-            cat > /usr/local/bin/apt <<'QF'
-            #!/bin/sh
-            exec /usr/local/bin/fakeroot /usr/bin/apt "$@"
-            QF
-            cat > /usr/local/bin/dpkg <<'QF'
-            #!/bin/sh
-            exec /usr/local/bin/fakeroot /usr/bin/dpkg "$@"
-            QF
-            chmod +x /usr/local/bin/fakeroot /usr/local/bin/apt-get /usr/local/bin/apt /usr/local/bin/dpkg
-            touch /.qiyu-fakeroot2-ok
+            # 整条 shell 已由 app 套 fakeroot(FAKEROOTKEY 已设)；再包一层 apt/apt-get/dpkg 会 fakeroot 套 fakeroot →
+            # "nested operation not yet supported" 报错。删掉这些旧包装(已有容器也清)，命令直接走 /usr/bin 即可。
+            rm -f /usr/local/bin/apt /usr/local/bin/apt-get /usr/local/bin/dpkg
+            chmod +x /usr/local/bin/fakeroot
+            touch /.qiyu-fakeroot3-ok
         """.trimIndent()
         return try {
             val p = ProcessBuilder(
@@ -732,7 +723,7 @@ SSHCFG
             }.start()
             val done = p.waitFor(150, java.util.concurrent.TimeUnit.SECONDS)
             if (!done) p.destroyForcibly()
-            File(rootfs, ".qiyu-fakeroot2-ok").exists()
+            File(rootfs, ".qiyu-fakeroot3-ok").exists()
         } catch (e: Exception) {
             false
         }
