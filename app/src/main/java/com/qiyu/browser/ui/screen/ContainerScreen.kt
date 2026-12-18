@@ -53,9 +53,10 @@ fun ContainerScreen(onBack: () -> Unit) {
     val fieldFocus = remember { FocusRequester() }
     var input by remember { mutableStateOf("") }
 
-    val downloadingIds = remember { mutableStateSetOf<String>() }
-    val dlProgress = remember { mutableStateMapOf<String, Int>() }
-    val dlSpeed = remember { mutableStateMapOf<String, Long>() }
+    val downloadingIds = remember { mutableSetOf<String>() }
+    val dlProgress = remember { mutableMapOf<String, Int>() }
+    val dlSpeed = remember { mutableMapOf<String, Long>() }
+    var dlVersion by remember { mutableIntStateOf(0) }   // 集合普通 remember 不自动观察，改后 bump 本值触发重算
     var active by remember { mutableStateOf<Pair<ContainerEngine.DistroInfo, String>?>(null) }
     var pty by remember { mutableStateOf<PtyTerminal?>(null) }
     var ssh by remember { mutableStateOf<SshContainer?>(null) }
@@ -243,6 +244,7 @@ fun ContainerScreen(onBack: () -> Unit) {
                     val instances = engine.instancesOf(d)
                     val baseReady = instances.isNotEmpty() && engine.isReady(d.id)
                     val activeKey = active?.let { if (it.first.id == d.id) it.second else null }
+                    key(listOf(d.id, dlVersion)) {
                     DistroCard(
                         distro = d,
                         instances = instances,
@@ -255,11 +257,9 @@ fun ContainerScreen(onBack: () -> Unit) {
                         onDownload = {
                             if (!downloadingIds.contains(d.id) && !baseReady) {
                                 scope.launch {
-                                    downloadingIds.add(d.id)
-                                    dlProgress[d.id] = 0
-                                    dlSpeed[d.id] = 0L
-                                    val ok = engine.downloadAndExtract(d) { p, sp -> main.post { dlProgress[d.id] = p; dlSpeed[d.id] = sp } }
-                                    downloadingIds.remove(d.id)
+                                    downloadingIds.add(d.id); dlProgress[d.id] = 0; dlSpeed[d.id] = 0L; dlVersion++
+                                    val ok = engine.downloadAndExtract(d) { p, sp -> main.post { dlProgress[d.id] = p; dlSpeed[d.id] = sp; dlVersion++ } }
+                                    downloadingIds.remove(d.id); dlVersion++
                                     if (ok) tick++
                                 }
                             }
@@ -270,6 +270,7 @@ fun ContainerScreen(onBack: () -> Unit) {
                         checkUsable = { engine.isUsable(it) },
                         onRecreate = { key -> recreateOne(key) }
                     )
+                    }
                 }
                 item {
                     Text(
