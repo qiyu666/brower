@@ -127,15 +127,6 @@ fun ContainerScreen(onBack: () -> Unit) {
             main.post { android.widget.Toast.makeText(context, "已删除", android.widget.Toast.LENGTH_SHORT).show() }
         }
     }
-
-    fun cleanOne(key: String) {
-        scope.launch {
-            main.post { android.widget.Toast.makeText(context, "清理/修复中…", android.widget.Toast.LENGTH_SHORT).show() }
-            val ok = withContext(Dispatchers.IO) { engine.cleanOrRepair(key) }
-            tick++
-            main.post { android.widget.Toast.makeText(context, if (ok) "已清理垃圾并修复 dpkg" else "清理完成（部分可能仍异常，可试重新下载）", android.widget.Toast.LENGTH_LONG).show() }
-        }
-    }
     fun createOne(d: ContainerEngine.DistroInfo) {
         creating = true
         scope.launch {
@@ -281,8 +272,7 @@ fun ContainerScreen(onBack: () -> Unit) {
                         onDelete = { key -> deleteInstance(key) },
                         onCreate = { createFor = d },
                         checkUsable = { engine.isUsable(it) },
-                        onRecreate = { key -> recreateOne(key) },
-                        onClean = { key -> cleanOne(key) }
+                        onRecreate = { key -> recreateOne(key) }
                     )
                     }
                 }
@@ -347,8 +337,7 @@ private fun DistroCard(
     onDelete: (String) -> Unit,
     onCreate: () -> Unit,
     checkUsable: (String) -> Boolean,
-    onRecreate: (String) -> Unit,
-    onClean: (String) -> Unit
+    onRecreate: (String) -> Unit
 ) {
     Card(
         shape = RoundedCornerShape(14.dp),
@@ -394,7 +383,6 @@ private fun DistroCard(
                             TextButton(onClick = { onRecreate(key) }) { Text("重新下载") }
                         }
                         TextButton(onClick = { onDelete(key) }) { Text("删") }
-                        TextButton(onClick = { onClean(key) }) { Text("清理") }
                     }
                 }
                 TextButton(onClick = onCreate, enabled = !creating) {
