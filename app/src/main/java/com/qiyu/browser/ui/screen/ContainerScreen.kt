@@ -53,9 +53,9 @@ fun ContainerScreen(onBack: () -> Unit) {
     val fieldFocus = remember { FocusRequester() }
     var input by remember { mutableStateOf("") }
 
-    var downloadingIds by remember { mutableStateOf(mutableSetOf<String>()) }
-    var dlProgress by remember { mutableStateOf(mutableMapOf<String, Int>()) }
-    var dlSpeed by remember { mutableStateOf(mutableMapOf<String, Long>()) }
+    val downloadingIds = remember { mutableStateSetOf<String>() }
+    val dlProgress = remember { mutableStateMapOf<String, Int>() }
+    val dlSpeed = remember { mutableStateMapOf<String, Long>() }
     var active by remember { mutableStateOf<Pair<ContainerEngine.DistroInfo, String>?>(null) }
     var pty by remember { mutableStateOf<PtyTerminal?>(null) }
     var ssh by remember { mutableStateOf<SshContainer?>(null) }
@@ -255,11 +255,11 @@ fun ContainerScreen(onBack: () -> Unit) {
                         onDownload = {
                             if (!downloadingIds.contains(d.id) && !baseReady) {
                                 scope.launch {
-                                    downloadingIds += d.id
+                                    downloadingIds.add(d.id)
                                     dlProgress[d.id] = 0
                                     dlSpeed[d.id] = 0L
                                     val ok = engine.downloadAndExtract(d) { p, sp -> main.post { dlProgress[d.id] = p; dlSpeed[d.id] = sp } }
-                                    downloadingIds -= d.id
+                                    downloadingIds.remove(d.id)
                                     if (ok) tick++
                                 }
                             }
