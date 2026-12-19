@@ -433,8 +433,8 @@ private fun DistroCard(
                             AppStrings.t("container_downloading").replace("{p}", progress.toString())
                                 + (if (speedBps > 0) " · " + fmtSpeed(speedBps) else ""),
                             style = MaterialTheme.typography.labelSmall, color = accent)
-                        LinearProgressIndicator(modifier = Modifier.width(76.dp), color = accent,
-                            trackColor = accent.copy(alpha = 0.18f), strokeWidth = 3.dp)
+                        LinearProgressIndicator(progress = progress / 100f, modifier = Modifier.width(76.dp), color = accent,
+                            trackColor = accent.copy(alpha = 0.18f))
                     }
                     else -> Text("${instances.size} 个容器", style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
