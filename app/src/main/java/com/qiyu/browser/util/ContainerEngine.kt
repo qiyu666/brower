@@ -108,11 +108,19 @@ class ContainerEngine(context: Context) {
                     extractTarGz(tar, dest)
                     installNoaudit(dest); installCaBundle(key); provisionSystemEtc(key); provisionBusyboxApplets(key); installRootShim(key)
                 }
-                if (!File(dest, "bin/sh").exists() && !File(dest, "usr/bin/sh").exists())
+                val sh = File(dest, "bin/sh"); val shU = File(dest, "usr/bin/sh")
+                if (!sh.exists() && !shU.exists()) {
+                    android.util.Log.w("QContainer", "create $key 缺 shell:")
+                    android.util.Log.w("QContainer", "  src(base)=${src.absolutePath} src/bin/sh=${File(src,"bin/sh").exists()} isSym=${runCatching{java.nio.file.Files.isSymbolicLink(File(src,"bin/sh").toPath())}.getOrDefault(false)} readLink=${runCatching{java.nio.file.Files.readSymbolicLink(File(src,"bin/sh").toPath())}.getOrNull()}")
+                    android.util.Log.w("QContainer", "  src bin 文件数=${File(src,"bin").listFiles()?.size} src/busybox=${File(src,"bin/busybox").exists()}")
+                    android.util.Log.w("QContainer", "  dest=${dest.absolutePath} dest/bin/sh exists=${sh.exists()} isSym=${runCatching{java.nio.file.Files.isSymbolicLink(sh.toPath())}.getOrDefault(false)} readLink=${runCatching{java.nio.file.Files.readSymbolicLink(sh.toPath())}.getOrNull()}")
+                    android.util.Log.w("QContainer", "  dest bin 文件数=${File(dest,"bin").listFiles()?.size} dest/busybox=${File(dest,"bin/busybox").exists()}")
                     throw IllegalStateException("本地 rootfs 不完整（缺 shell）。请删掉该发行版基础容器后重新下载，再新建")
+                }
                 onProgress(100, 0L)
                 key
             } catch (e: Throwable) {
+                android.util.Log.w("QContainer", "create $key 异常: " + (e.message ?: e.javaClass.name))
                 runCatching { dest.deleteDir() }
                 throw e
             }
