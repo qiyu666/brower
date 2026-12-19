@@ -98,18 +98,17 @@ class ContainerEngine(context: Context) {
             val need = instanceSize(d.id)
             if (freeSpace() < need) throw IllegalStateException("磁盘空间不足（需约 " + humanSize(need) + "，剩余 " + humanSize(freeSpace()) + "），请先清理空间")
             val tar = rootfsTar(d.id)
-            if (!tar.exists()) runCatching { fetchRootfsTar(d, onProgress) }
             try {
                 dest.deleteDir()
-                val provision = { extractTarGz(tar, dest); installNoaudit(dest); installCaBundle(d.id); provisionSystemEtc(d.id); provisionBusyboxApplets(d.id) }
-                val hasShellAfter = if (tar.exists()) { provision(); File(dest, "bin/sh").exists() || File(dest, "usr/bin/sh").exists() }
-                                    else { copyInto(src, dest); File(dest, "bin/sh").exists() || File(dest, "usr/bin/sh").exists() }
-                if (!hasShellAfter) {
-                    // 本地 tar 可能坏/旧（解不出 shell）→ 删掉强制重下再解
-                    dest.deleteDir(); runCatching { tar.delete() }
-                    if (fetchRootfsTar(d, onProgress)) { provision() }
+                // 纯本地、不下载：有 tar 就解包，无 tar 就从基础 rootfs 复制（秒级）。本地坏了就快速失败，不卡在重下载。
+                if (tar.exists()) {
+                    extractTarGz(tar, dest)
+                    installNoaudit(dest); installCaBundle(key); provisionSystemEtc(key); provisionBusyboxApplets(key); installRootShim(key)
+                } else {
+                    copyInto(src, dest)
                 }
-                if (!File(dest, "bin/sh").exists() && !File(dest, "usr/bin/sh").exists()) throw IllegalStateException("创建后缺少 shell（/bin/sh 或 /usr/bin/sh），已尝试重新下载仍失败，请删除该容器后重试")
+                if (!File(dest, "bin/sh").exists() && !File(dest, "usr/bin/sh").exists())
+                    throw IllegalStateException("本地 rootfs 不完整（缺 shell）。请先点上方『重新下载』该发行版基础容器，再新建")
                 onProgress(100, 0L)
                 key
             } catch (e: Throwable) {
