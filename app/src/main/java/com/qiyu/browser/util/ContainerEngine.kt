@@ -88,8 +88,14 @@ class ContainerEngine(context: Context) {
         return if (n == 0) d.id else "${d.id}-${n + 1}"
     }
 
-    /** 创建新实例：优先重新解包保留的 rootfs tar.gz（与基础容器完全一致，最可靠）；无则回退到保留软链/可执行位的递归复制。IO 线程。 */
-    suspend fun createInstance(d: DistroInfo, onProgress: (Int, Long) -> Unit = { _, _ -> }): String =
+    /** /bin/sh 或 /usr/bin/sh 是否存在。用 NOFOLLOW：软链本身在即可——绝对软链指向容器内的 busybox，
+     *  宿主上跟随会误判失效，但 proot 运行时把 / 重映射到容器，能解析。与 isUsable 一致。 */
+    private fun shellPresent(dir: File): Boolean {
+        fun nf(f: File) = runCatching { java.nio.file.Files.exists(f.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS) }.getOrDefault(false)
+        return nf(File(dir, "bin/sh")) || nf(File(dir, "usr/bin/sh"))
+    }
+
+    /** 创建新实例：优先重新解包保留的 rootfs tar.gz（与基础容器完全一致，最可靠）；无则回退到保留软链/可执行位的递归复制。IO 线程。 */    suspend fun createInstance(d: DistroInfo, onProgress: (Int, Long) -> Unit = { _, _ -> }): String =
         withContext(Dispatchers.IO) {
             val src = rootfsDir(d.id)
             if (!File(src, "bin").exists()) throw IllegalStateException("基础容器未就绪")
@@ -103,18 +109,13 @@ class ContainerEngine(context: Context) {
                 // 优先从“可用的基础 rootfs”复制(秒级、反映当前状态、不受本地 tar 坏/截断影响)；
                 // 基础没 shell 才回退到解本地 tar。
                 copyInto(src, dest)
-                if (!File(dest, "bin/sh").exists() && !File(dest, "usr/bin/sh").exists() && tar.exists()) {
+                if (!shellPresent(dest) && tar.exists()) {
                     dest.deleteDir()
                     extractTarGz(tar, dest)
                     installNoaudit(dest); installCaBundle(key); provisionSystemEtc(key); provisionBusyboxApplets(key); installRootShim(key)
                 }
-                val sh = File(dest, "bin/sh"); val shU = File(dest, "usr/bin/sh")
-                if (!sh.exists() && !shU.exists()) {
-                    android.util.Log.w("QContainer", "create $key 缺 shell:")
-                    android.util.Log.w("QContainer", "  src(base)=${src.absolutePath} src/bin/sh=${File(src,"bin/sh").exists()} isSym=${runCatching{java.nio.file.Files.isSymbolicLink(File(src,"bin/sh").toPath())}.getOrDefault(false)} readLink=${runCatching{java.nio.file.Files.readSymbolicLink(File(src,"bin/sh").toPath())}.getOrNull()}")
-                    android.util.Log.w("QContainer", "  src bin 文件数=${File(src,"bin").listFiles()?.size} src/busybox=${File(src,"bin/busybox").exists()}")
-                    android.util.Log.w("QContainer", "  dest=${dest.absolutePath} dest/bin/sh exists=${sh.exists()} isSym=${runCatching{java.nio.file.Files.isSymbolicLink(sh.toPath())}.getOrDefault(false)} readLink=${runCatching{java.nio.file.Files.readSymbolicLink(sh.toPath())}.getOrNull()}")
-                    android.util.Log.w("QContainer", "  dest bin 文件数=${File(dest,"bin").listFiles()?.size} dest/busybox=${File(dest,"bin/busybox").exists()}")
+                if (!shellPresent(dest)) {
+                    android.util.Log.w("QContainer", "create $key 仍缺 shell: src=${shellPresent(src)} dest bin 数=${File(dest,"bin").listFiles()?.size}")
                     throw IllegalStateException("本地 rootfs 不完整（缺 shell）。请删掉该发行版基础容器后重新下载，再新建")
                 }
                 onProgress(100, 0L)
