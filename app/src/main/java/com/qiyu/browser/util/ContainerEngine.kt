@@ -100,15 +100,16 @@ class ContainerEngine(context: Context) {
             val tar = rootfsTar(d.id)
             try {
                 dest.deleteDir()
-                // 纯本地、不下载：有 tar 就解包，无 tar 就从基础 rootfs 复制（秒级）。本地坏了就快速失败，不卡在重下载。
-                if (tar.exists()) {
+                // 优先从“可用的基础 rootfs”复制(秒级、反映当前状态、不受本地 tar 坏/截断影响)；
+                // 基础没 shell 才回退到解本地 tar。
+                copyInto(src, dest)
+                if (!File(dest, "bin/sh").exists() && !File(dest, "usr/bin/sh").exists() && tar.exists()) {
+                    dest.deleteDir()
                     extractTarGz(tar, dest)
                     installNoaudit(dest); installCaBundle(key); provisionSystemEtc(key); provisionBusyboxApplets(key); installRootShim(key)
-                } else {
-                    copyInto(src, dest)
                 }
                 if (!File(dest, "bin/sh").exists() && !File(dest, "usr/bin/sh").exists())
-                    throw IllegalStateException("本地 rootfs 不完整（缺 shell）。请先点上方『重新下载』该发行版基础容器，再新建")
+                    throw IllegalStateException("本地 rootfs 不完整（缺 shell）。请删掉该发行版基础容器后重新下载，再新建")
                 onProgress(100, 0L)
                 key
             } catch (e: Throwable) {
