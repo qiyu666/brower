@@ -39,7 +39,7 @@ class PtyTerminal(private val ctx: Context, instanceKey: String) {
         override fun onCopyTextToClipboard(session: TerminalSession, text: String) {}
         override fun onPasteTextFromClipboard(session: TerminalSession) {}
         override fun onBell(session: TerminalSession) {}
-        override fun onColorsChanged(session: TerminalSession) { currentView?.let { applyPaletteTo(it) } }
+        override fun onColorsChanged(session: TerminalSession) {}
         override fun onTerminalCursorStateChange(state: Boolean) {}
         override fun getTerminalCursorStyle(): Int = 0
         override fun logError(tag: String, message: String) {}
@@ -89,21 +89,11 @@ class PtyTerminal(private val ctx: Context, instanceKey: String) {
         val v = TerminalView(context, null)
         // 关键：mRenderer 是懒初始化的，必须在布局前 setTextSize 建好渲染器，
         // 否则 onSizeChanged→updateSize 读 mRenderer.mFontWidth 会 NPE。
-        v.setTextSize((14 * context.resources.displayMetrics.density).toInt())
+        v.setTextSize((13 * context.resources.displayMetrics.density).toInt())
         v.setTerminalViewClient(viewClient)
         v.attachSession(session)
         currentView = v
-        applyPaletteTo(v)             // 柔和调色板（mEmulator 可能在 attachSession 后才建立，post 一次兵底）
-        v.post { applyPaletteTo(v) }
         return v
-    }
-
-    /** 把柔和 16 色调色板写到 live 调色板（mColors.mCurrentColors）：软前景、更亮的 ANSI 色。 */
-    private fun applyPaletteTo(v: com.termux.view.TerminalView) {
-        runCatching {
-            val c = v.mEmulator?.mColors?.mCurrentColors ?: return@runCatching
-            for (i in TERM_PAL.indices) c[i] = TERM_PAL[i]
-        }
     }
 
     /** 把文本喂进终端（命令 / 交互回答，比如 apt 的 [Y/n] 打 y）。 */
@@ -115,15 +105,4 @@ class PtyTerminal(private val ctx: Context, instanceKey: String) {
     fun isRunning(): Boolean = session.isRunning()
 
     fun finish() = session.finishIfRunning()
-
-    companion object {
-        // 16 色 ANSI 调色板（One-Dark / Ayu 风格的柔和暗色），前 8 为暗、后 8 为亮；
-        // 下标 7/15 = 默认前景（软白）→ 默认终端文本更柔和易读。
-        private val TERM_PAL = intArrayOf(
-            0xFF1B1E26.toInt(), 0xFFF2564D.toInt(), 0xFF87D76A.toInt(), 0xFFE6C07B.toInt(),
-            0xFF5CCFE6.toInt(), 0xFFD78CE0.toInt(), 0xFF4FD6BE.toInt(), 0xFFB6C2CF.toInt(),
-            0xFF5C6370.toInt(), 0xFFF2564D.toInt(), 0xFF87D76A.toInt(), 0xFFE6C07B.toInt(),
-            0xFF5CCFE6.toInt(), 0xFFD78CE0.toInt(), 0xFF4FD6BE.toInt(), 0xFFEFF3F8.toInt()
-        )
-    }
 }

@@ -9,7 +9,6 @@ import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.border
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,7 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
@@ -114,20 +112,6 @@ fun ContainerScreen(onBack: () -> Unit) {
         seq++
     }
 
-    // 顶栏“重启”：杀掉当前 shell 重新进同一个容器（绕过防连点）
-    fun restartPty() {
-        val a = active ?: return
-        pty?.finish()
-        lastEnterAt[0] = 0L
-        enterInstance(a.first, a.second)
-    }
-
-    // 顶栏“退出”：关掉当前 shell，回到容器列表
-    fun quitPty() {
-        pty?.finish(); pty = null
-        active = null
-    }
-
     fun recreateOne(key: String) {
         val verb = if (key.contains("-")) "重新复制" else "重新下载"
         main.post { android.widget.Toast.makeText(context, "${verb}中（下载/复制 rootfs，可能要几十秒）…", android.widget.Toast.LENGTH_LONG).show() }
@@ -182,28 +166,8 @@ fun ContainerScreen(onBack: () -> Unit) {
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        val act = active
         TopAppBar(
-            title = {
-                if (act != null && pty != null) {
-                    val running = pty!!.isRunning()
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(9.dp).clip(RoundedCornerShape(4.dp)).background(if (running) Color(0xFF5CCF8E) else Color(0xFF5C6370)))
-                        Spacer(Modifier.width(9.dp))
-                        Text(AppStrings.t(act.first.labelKey), style = MaterialTheme.typography.titleSmall)
-                        Spacer(Modifier.width(8.dp))
-                        val isBase = act.second == act.first.id
-                        Surface(shape = RoundedCornerShape(5.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                            Text(
-                                if (isBase) "基础" else "副本",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                } else Text(AppStrings.t("container"))
-            },
+            title = { Text(AppStrings.t("container")) },
             navigationIcon = {
                 IconButton(onClick = {
                     pty?.finish()
@@ -214,12 +178,6 @@ fun ContainerScreen(onBack: () -> Unit) {
                     onBack()
                 }) {
                     Icon(Icons.Default.ArrowBack, null)
-                }
-            },
-            actions = {
-                if (act != null && pty != null) {
-                    IconButton(onClick = { restartPty() }) { Icon(Icons.Default.Refresh, "重启") }
-                    IconButton(onClick = { quitPty() }) { Icon(Icons.Default.Close, "退出") }
                 }
             }
         )
@@ -237,51 +195,28 @@ fun ContainerScreen(onBack: () -> Unit) {
             }
             active != null && pty != null -> {
             val p = pty!!
-            Column(Modifier.fillMaxWidth().background(Color(0xFF0B0E14))) {
-                // 终端窗口：圆角卡片 + 黑底 + 1px 描边，现代终端观感
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, top = 12.dp, end = 12.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xFF000000))
-                        .border(1.dp, Color(0xFF1E2634), RoundedCornerShape(16.dp))
-                ) {
-                    if (!ptyReady) {
-                        Row(
-                            Modifier.fillMaxSize(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            CircularProgressIndicator(
-                                color = Color(0xFF5CCFE6), trackColor = Color(0xFF1B2130),
-                                strokeWidth = 2.dp, modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text("正在启动容器…", color = Color(0xFF8B93A7), style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                    key(seq) {
-                        AndroidView(
-                            factory = {
-                                val v = p.view(it)
-                                // 终端 view 不抢焦点，否则会把焦点从隐藏输入框夺走，导致键盘无目标弹不出
-                                runCatching { v.isFocusable = false; v.isFocusableInTouchMode = false }
-                                v
+            Column(Modifier.fillMaxWidth().background(Color(0xFF000000))) {
+                if (!ptyReady) Text("正在启动容器（首次约 10 秒，请耐心等待）…", color = Color(0xFF999999), modifier = Modifier.padding(10.dp))
+                key(seq) {
+                    AndroidView(
+                        factory = {
+                            val v = p.view(it)
+                            // 终端 view 不抢焦点，否则会把焦点从隐藏输入框夺走，导致键盘无目标弹不出
+                            runCatching { v.isFocusable = false; v.isFocusableInTouchMode = false }
+                            v
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .clickable {
+                                runCatching { fieldFocus.requestFocus() }
+                                main.postDelayed({
+                                    val target = (context as? android.app.Activity)?.window?.currentFocus
+                                    if (target != null) runCatching { im.showSoftInput(target, android.view.inputmethod.InputMethodManager.SHOW_FORCED) }
+                                }, 120)
                             },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clickable {
-                                    runCatching { fieldFocus.requestFocus() }
-                                    main.postDelayed({
-                                        val target = (context as? android.app.Activity)?.window?.currentFocus
-                                        if (target != null) runCatching { im.showSoftInput(target, android.view.inputmethod.InputMethodManager.SHOW_FORCED) }
-                                    }, 120)
-                                },
-                            update = { _ -> }
-                        )
-                    }
+                        update = { _ -> }
+                    )
                 }
                 // 隐藏输入目标：软键盘焦点落点；把“输入行”的增/删差异喂进 PTY（含键盘退格），回车执行
                 TextField(
@@ -516,46 +451,48 @@ private fun distroColor(id: String): Color = when (id) {
     else -> Color(0xFF5CCFE6)
 }
 
-/** 一个“按键”芯片（圆角、暗底、点按反馈）。modifier 传 Modifier.weight(1f) 即等宽排布。 */
+/** 终端额外按键（退格/Tab/Esc/Ctrl-C/方向键等），点击把对应字节喂进 PTY。 */
 @Composable
-private fun TermKeyChip(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(7.dp))
-            .background(Color(0xFF182031))
-            .clickable(onClick = onClick)
-            .padding(vertical = 9.dp, horizontal = 6.dp),
-        contentAlignment = Alignment.Center
+private fun TermKey(label: String, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.height(32.dp)
     ) {
-        Text(label, color = Color(0xFF9FB0D0), fontSize = 12.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
+        Text(label, color = Color(0xFF4FC3F7), fontSize = 13.sp, fontFamily = FontFamily.Monospace)
     }
 }
 
-/** 一行等宽按键芯片。 */
-@Composable
-private fun TermKeyRow(keys: List<Pair<String, String>>, onKey: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        keys.forEach { (label, code) -> TermKeyChip(label, Modifier.weight(1f)) { onKey(code) } }
-    }
-}
-
-/** 终端快捷键条（两行），键盘弹出时 imePadding 挡在软键盘上方；芯片 + 顶部 1px 分隔线。 */
+/** Termux 风格快捷键行（两行）：键盘弹出时通过 imePadding 挡在软键盘上方。 */
 @Composable
 private fun TermuxExtraKeys(onKey: (String) -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
             .imePadding()
-            .background(Color(0xFF0B0E14))
-            .padding(top = 4.dp, bottom = 6.dp)
+            .background(Color(0xFF101014))
+            .padding(horizontal = 2.dp, vertical = 2.dp)
     ) {
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF1E2634)))
-        TermKeyRow(
+        ExtraRow(
             listOf("ESC" to "\u001b", "/" to "/", "-" to "-", "HOME" to "\u001b[H", "↑" to "\u001b[A", "END" to "\u001b[F", "PGUP" to "\u001b[5~"), onKey
         )
-        TermKeyRow(
-            listOf("Tab" to "\t", "⌫" to "\u007f", "^C" to "\u0003", "←" to "\u001b[D", "↓" to "\u001b[B", "→" to "\u001b[C", "PGDN" to "\u001b[6~"), onKey
+        ExtraRow(
+            listOf("⇥" to "\t", "⌫" to "\u007f", "^C" to "\u0003", "←" to "\u001b[D", "↓" to "\u001b[B", "→" to "\u001b[C", "PGDN" to "\u001b[6~"), onKey
         )
+    }
+}
+
+@Composable
+private fun ExtraRow(keys: List<Pair<String, String>>, onKey: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth()) {
+        keys.forEach { (label, code) ->
+            Text(
+                label,
+                color = Color(0xFF9FA8DA),
+                fontSize = 13.sp,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier.weight(1f).clickable { onKey(code) }.padding(vertical = 6.dp)
+            )
+        }
     }
 }
 
@@ -591,7 +528,7 @@ private fun SshTerminalPanel(ssh: SshContainer, onClose: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF0B0E14))) {
+        Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF0B0B0B))) {
             AndroidView(
                 factory = { c ->
                     WebView(c).apply {
@@ -623,17 +560,17 @@ private fun SshTerminalPanel(ssh: SshContainer, onClose: () -> Unit) {
             )
         }
         Row(
-            Modifier.fillMaxWidth().background(Color(0xFF0B0E14)).padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            Modifier.fillMaxWidth().background(Color(0xFF101014)).padding(horizontal = 3.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(1.dp)
         ) {
-            TermKeyChip("ESC", Modifier.weight(1f)) { ssh.send("\u001b") }
-            TermKeyChip("^C", Modifier.weight(1f)) { ssh.send("\u0003") }
-            TermKeyChip("Tab", Modifier.weight(1f)) { ssh.send("\t") }
-            TermKeyChip("←", Modifier.weight(1f)) { ssh.send("\u001b[D") }
-            TermKeyChip("↑", Modifier.weight(1f)) { ssh.send("\u001b[A") }
-            TermKeyChip("↓", Modifier.weight(1f)) { ssh.send("\u001b[B") }
-            TermKeyChip("→", Modifier.weight(1f)) { ssh.send("\u001b[C") }
-            TermKeyChip("断开", Modifier.weight(1.3f)) { onClose() }
+            TermKey("ESC") { ssh.send("\u001b") }
+            TermKey("^C") { ssh.send("\u0003") }
+            TermKey("Tab") { ssh.send("\t") }
+            TermKey("←") { ssh.send("\u001b[D") }
+            TermKey("↑") { ssh.send("\u001b[A") }
+            TermKey("↓") { ssh.send("\u001b[B") }
+            TermKey("→") { ssh.send("\u001b[C") }
+            TermKey("断开") { onClose() }
         }
     }
 }
