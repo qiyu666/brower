@@ -43,15 +43,18 @@ class ContainerEngine(context: Context) {
 
     /** 保留某发行版 rootfs 的 tar.gz（创建多容器时用“重新解包”重建，最可靠）。 */
     fun rootfsTar(id: String) = File(app.noBackupFilesDir, "container/rootfs-$id.tar.gz")
-    /** 手动递归删（不用 stdlib deleteRecursively/walkBottomUp，它在含软链/异常目录时会抛 AssertionError）。 */
-    private fun File.deleteDir() {
-        if (!exists()) return
+    /** 手动递归删（不用 stdlib deleteRecursively/walkBottomUp，它在含软链/异常目录时会抛 AssertionError）。
+     *  返回是否真正删净；手删失败时再用 stdlib 自底向上兜一次。 */
+    private fun File.deleteDir(): Boolean {
+        if (!exists()) return true
         try {
             // 软链（含指向目录的）：直接删链接本身，绝不递归进目标（否则会误删 host 文件 / 删不干净）
-            if (java.nio.file.Files.isSymbolicLink(toPath())) { runCatching { delete() }; return }
+            if (java.nio.file.Files.isSymbolicLink(toPath())) { runCatching { delete() }; return !exists() }
             if (isDirectory) listFiles()?.forEach { it.deleteDir() }
         } catch (t: Throwable) { }
         runCatching { delete() }
+        if (exists()) runCatching { deleteRecursively() }   // 兜底：手删不净(软链环/残留) 再用 stdlib
+        return !exists()
     }
 
     /** 容器实例键（container/ 下的目录名）对应的发行版类型：基础="debian"，副本="debian-2" → 都是 "debian"。 */
@@ -98,13 +101,15 @@ class ContainerEngine(context: Context) {
             if (!tar.exists()) runCatching { fetchRootfsTar(d, onProgress) }
             try {
                 dest.deleteDir()
-                if (tar.exists()) {
-                    extractTarGz(tar, dest)
-                    installNoaudit(dest); installCaBundle(d.id); provisionSystemEtc(d.id); provisionBusyboxApplets(d.id)
-                } else {
-                    copyInto(src, dest)
+                val provision = { extractTarGz(tar, dest); installNoaudit(dest); installCaBundle(d.id); provisionSystemEtc(d.id); provisionBusyboxApplets(d.id) }
+                val hasShellAfter = if (tar.exists()) { provision(); File(dest, "bin/sh").exists() || File(dest, "usr/bin/sh").exists() }
+                                    else { copyInto(src, dest); File(dest, "bin/sh").exists() || File(dest, "usr/bin/sh").exists() }
+                if (!hasShellAfter) {
+                    // 本地 tar 可能坏/旧（解不出 shell）→ 删掉强制重下再解
+                    dest.deleteDir(); runCatching { tar.delete() }
+                    if (fetchRootfsTar(d, onProgress)) { provision() }
                 }
-                if (!File(dest, "bin/sh").exists() && !File(dest, "usr/bin/sh").exists()) throw IllegalStateException("创建后缺少 shell（/bin/sh 或 /usr/bin/sh），请删除该容器后重试")
+                if (!File(dest, "bin/sh").exists() && !File(dest, "usr/bin/sh").exists()) throw IllegalStateException("创建后缺少 shell（/bin/sh 或 /usr/bin/sh），已尝试重新下载仍失败，请删除该容器后重试")
                 onProgress(100, 0L)
                 key
             } catch (e: Throwable) {
@@ -212,7 +217,7 @@ class ContainerEngine(context: Context) {
         return "${if (u == 0) v.toLong() else String.format("%.1f", v)} ${units[u]}"
     }
 
-    fun deleteInstance(key: String) { rootfsDir(key).deleteDir() }
+    fun deleteInstance(key: String): Boolean { return rootfsDir(key).deleteDir() }
 
     /**
      * proot 运行时：targetSdk 已降到 28，允许从应用数据目录 execve，

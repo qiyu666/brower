@@ -142,10 +142,15 @@ fun ContainerScreen(onBack: () -> Unit) {
 
     fun deleteInstance(key: String) {
         scope.launch {
-            withContext(Dispatchers.IO) { engine.deleteInstance(key) }
+            // 先关该容器的 shell/ssh（proot 进程占着 rootfs 文件，不先关就删不净），再稍等释放
             if (active?.second == key) { pty?.finish(); pty = null; active = null }
+            ssh?.close(); ssh = null
+            kotlinx.coroutines.delay(400)
+            val ok = withContext(Dispatchers.IO) { engine.deleteInstance(key) }
             tick++
-            main.post { android.widget.Toast.makeText(context, "已删除", android.widget.Toast.LENGTH_SHORT).show() }
+            main.post {
+                android.widget.Toast.makeText(context, if (ok) "已删除" else "删除失败（可能有进程占用），请再试一次或重启 App 后再删", android.widget.Toast.LENGTH_LONG).show()
+            }
         }
     }
     fun createOne(d: ContainerEngine.DistroInfo) {
