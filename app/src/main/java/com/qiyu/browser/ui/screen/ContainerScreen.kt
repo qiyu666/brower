@@ -19,6 +19,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -31,6 +33,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -406,58 +409,86 @@ private fun DistroCard(
     checkUsable: (String) -> Boolean,
     onRecreate: (String) -> Unit
 ) {
+    val accent = distroColor(distro.id)
     Card(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(accent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) { Text(distro.id.take(1).uppercase(), color = accent, fontSize = 20.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace) }
+                Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(AppStrings.t(distro.labelKey), style = MaterialTheme.typography.titleMedium)
                     Text(AppStrings.t(distro.sizeKey), style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
                 }
                 when {
-                    isDl -> Text(
-                        AppStrings.t("container_downloading").replace("{p}", progress.toString())
-                            + (if (speedBps > 0) "  ·  " + fmtSpeed(speedBps) else ""),
-                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    isDl -> Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            AppStrings.t("container_downloading").replace("{p}", progress.toString())
+                                + (if (speedBps > 0) " · " + fmtSpeed(speedBps) else ""),
+                            style = MaterialTheme.typography.labelSmall, color = accent)
+                        LinearProgressIndicator(modifier = Modifier.width(76.dp), color = accent,
+                            trackColor = accent.copy(alpha = 0.18f), strokeWidth = 3.dp)
+                    }
                     else -> Text("${instances.size} 个容器", style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
                 }
             }
             if (!baseReady) {
-                TextButton(onClick = onDownload) { Text(AppStrings.t("container_download")) }
-            } else {
-                instances.forEachIndexed { i, key ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) {
-                            Text("容器 #${i + 1}${if (i == 0) "（基础）" else ""}", style = MaterialTheme.typography.bodyMedium)
-                            if (key == activeKey) {
-                                Text("●", color = MaterialTheme.colorScheme.primary,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.align(Alignment.TopEnd))
-                            }
-                        }
-                        if (checkUsable(key)) {
-                            TextButton(onClick = { onEnter(key) }) { Text(AppStrings.t("container_enter")) }
-                        } else if (i > 0) {
-                            TextButton(onClick = { onRecreate(key) }) { Text("重新复制") }
-                        }
-                        // 基础容器始终提供「重新下载」（强制重拉源 tar、替换 rootfs），即使“看起来可用”也能刷新
-                        if (i == 0) {
-                            TextButton(onClick = { onRecreate(key) }) { Text("重新下载") }
-                        }
-                        TextButton(onClick = { onDelete(key) }) { Text("删") }
+                if (!isDl) {
+                    Button(onClick = onDownload, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Text(AppStrings.t("container_download"), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
-                TextButton(onClick = onCreate, enabled = !creating) {
-                    Text(if (creating) "创建中…" else "＋ 新建容器（多占一份空间）")
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    instances.forEachIndexed { i, key ->
+                        val usable = checkUsable(key)
+                        Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("容器 #${i + 1}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                                Text(if (i == 0) "基础" else "副本", style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                            }
+                            if (key == activeKey) {
+                                Box(Modifier.size(9.dp).clip(RoundedCornerShape(4.dp)).background(accent)); Spacer(Modifier.width(8.dp))
+                            }
+                            when {
+                                usable -> Button(onClick = { onEnter(key) }, shape = RoundedCornerShape(9.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 3.dp)) { Text(AppStrings.t("container_enter")) }
+                                i > 0 -> TextButton(onClick = { onRecreate(key) }) { Text("重新复制") }
+                                else -> Unit
+                            }
+                            // 基础容器始终提供「重新下载」（强制重拉源 tar、替换 rootfs），即使“看起来可用”也能刷新
+                            if (i == 0) TextButton(onClick = { onRecreate(key) }) { Text("重新下载") }
+                            IconButton(onClick = { onDelete(key) }) {
+                                Icon(Icons.Default.Delete, "删除", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                    OutlinedButton(onClick = onCreate, enabled = !creating, shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp)) {
+                        Icon(Icons.Default.Add, null, modifier = Modifier.size(17.dp)); Spacer(Modifier.width(6.dp))
+                        Text(if (creating) "创建中…" else "新建容器（多占一份空间）", style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
             }
         }
     }
+}
+
+/** 发行版配色（Alpine 青、Debian 红、Ubuntu 橙），用于列表页图标/进度/强调。 */
+private fun distroColor(id: String): Color = when (id) {
+    "alpine" -> Color(0xFF4FD6BE)
+    "debian" -> Color(0xFFED1954)
+    "ubuntu" -> Color(0xFFE95420)
+    else -> Color(0xFF5CCFE6)
 }
 
 /** 一个“按键”芯片（圆角、暗底、点按反馈）。modifier 传 Modifier.weight(1f) 即等宽排布。 */
