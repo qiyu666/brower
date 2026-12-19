@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
@@ -168,7 +167,7 @@ fun ContainerScreen(onBack: () -> Unit) {
                 if (act != null && pty != null) {
                     val running = pty!!.isRunning()
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(9.dp).clip(CircleShape()).background(if (running) Color(0xFF5CCF8E) else Color(0xFF5C6370)))
+                        Box(Modifier.size(9.dp).clip(RoundedCornerShape(4.dp)).background(if (running) Color(0xFF5CCF8E) else Color(0xFF5C6370)))
                         Spacer(Modifier.width(9.dp))
                         Text(AppStrings.t(act.first.labelKey), style = MaterialTheme.typography.titleSmall)
                         Spacer(Modifier.width(8.dp))
