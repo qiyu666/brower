@@ -73,6 +73,7 @@ fun ContainerScreen(onBack: () -> Unit) {
     var tick by remember { mutableIntStateOf(0) }
     var createFor by remember { mutableStateOf<ContainerEngine.DistroInfo?>(null) }
     var creating by remember { mutableStateOf(false) }
+    var createJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var ptyReady by remember { mutableStateOf(false) }
     val lastEnterAt = remember { longArrayOf(0L) }   // 防连点：几百 ms 内重复“进入”忽略，避免连开多个 proot 崩溃
     // 进入容器后轮询 pty.hasOutput：首条提示符出来前显示“正在启动”，出来后清除
@@ -132,7 +133,7 @@ fun ContainerScreen(onBack: () -> Unit) {
         main.post { android.widget.Toast.makeText(context, "${verb}中（下载/复制 rootfs，可能要几十秒）…", android.widget.Toast.LENGTH_LONG).show() }
         scope.launch {
             val reason = runCatching { engine.recreateInstance(key) }.getOrNull()
-            tick++
+            tick++; dlVersion++
             main.post {
                 if (reason.isNullOrEmpty()) android.widget.Toast.makeText(context, "${verb}完成", android.widget.Toast.LENGTH_SHORT).show()
                 else android.widget.Toast.makeText(context, "${verb}失败: $reason", android.widget.Toast.LENGTH_LONG).show()
@@ -147,22 +148,34 @@ fun ContainerScreen(onBack: () -> Unit) {
             ssh?.close(); ssh = null
             kotlinx.coroutines.delay(400)
             val ok = withContext(Dispatchers.IO) { engine.deleteInstance(key) }
-            tick++
+            tick++; dlVersion++
             main.post {
                 android.widget.Toast.makeText(context, if (ok) "已删除" else "删除失败（可能有进程占用），请再试一次或重启 App 后再删", android.widget.Toast.LENGTH_LONG).show()
             }
         }
     }
+
     fun createOne(d: ContainerEngine.DistroInfo) {
         creating = true
-        scope.launch {
-            val r = runCatching { engine.createInstance(d) { p, _ -> main.post { dlProgress[d.id] = p } } }
-            creating = false
-            createFor = null
-            tick++
-            r.onFailure { e -> main.post { android.widget.Toast.makeText(context, "创建失败: " + (e.message ?: e.javaClass.simpleName), android.widget.Toast.LENGTH_LONG).show() } }
+        createJob = scope.launch {
+            try {
+                withContext(Dispatchers.IO) { engine.createInstance(d) { p, _ -> main.post { dlProgress[d.id] = p } } }
+                tick++; dlVersion++
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                tick++; dlVersion++
+                main.post { android.widget.Toast.makeText(context, "已取消创建", android.widget.Toast.LENGTH_SHORT).show() }
+            } catch (e: Exception) {
+                tick++; dlVersion++
+                main.post { android.widget.Toast.makeText(context, "创建失败: " + (e.message ?: e.javaClass.simpleName), android.widget.Toast.LENGTH_LONG).show() }
+            } finally {
+                main.post { creating = false; createJob = null }
+            }
         }
+        createFor = null
     }
+
+    // 取消卡住的“创建中”（重下载可能几十秒）：取消协程 + 清理半成品 + 复位
+    fun cancelCreate() { createJob?.cancel() }
 
     Column(
         Modifier
@@ -347,7 +360,8 @@ fun ContainerScreen(onBack: () -> Unit) {
                         onDelete = { key -> deleteInstance(key) },
                         onCreate = { createFor = d },
                         checkUsable = { engine.isUsable(it) },
-                        onRecreate = { key -> recreateOne(key) }
+                        onRecreate = { key -> recreateOne(key) },
+                        onCancelCreate = { cancelCreate() }
                     )
                     }
                 }
@@ -381,8 +395,12 @@ fun ContainerScreen(onBack: () -> Unit) {
                     if (!enough) Text("⚠ 剩余空间可能不足，创建可能失败；建议先清理空间或用更小的 Alpine。",
                         color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { if (!creating) createFor = null }) { Text("取消") }
-                        Button(onClick = { createOne(d) }, enabled = !creating && enough) { Text(if (creating) "创建中…" else "创建") }
+                        if (creating) {
+                            OutlinedButton(onClick = { cancelCreate(); createFor = null }) { Text("取消创建") }
+                        } else {
+                            TextButton(onClick = { createFor = null }) { Text("取消") }
+                            Button(onClick = { createOne(d) }, enabled = enough) { Text("创建") }
+                        }
                     }
                 }
             }
@@ -412,7 +430,8 @@ private fun DistroCard(
     onDelete: (String) -> Unit,
     onCreate: () -> Unit,
     checkUsable: (String) -> Boolean,
-    onRecreate: (String) -> Unit
+    onRecreate: (String) -> Unit,
+    onCancelCreate: () -> Unit
 ) {
     val accent = distroColor(distro.id)
     Card(
@@ -477,10 +496,11 @@ private fun DistroCard(
                             }
                         }
                     }
-                    OutlinedButton(onClick = onCreate, enabled = !creating, shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp)) {
-                        Icon(Icons.Default.Add, null, modifier = Modifier.size(17.dp)); Spacer(Modifier.width(6.dp))
-                        Text(if (creating) "创建中…" else "新建容器（多占一份空间）", style = MaterialTheme.typography.bodyMedium)
+                    OutlinedButton(onClick = { if (creating) onCancelCreate() else onCreate() },
+                        shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().padding(top = 2.dp)) {
+                        Icon(if (creating) Icons.Default.Close else Icons.Default.Add, null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (creating) "取消创建" else "新建容器（多占一份空间）", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
