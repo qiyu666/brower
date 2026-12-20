@@ -4,16 +4,6 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      appChannel:
-        description: "渠道：stable=正式版 / test=测试版（不填=正式版）"
-        required: false
-        default: ""
-        type: choice
-        options:
-          - ""   # 空=正式版 stable（默认）
-          - "stable"
-          - "test"
 
 jobs:
   build:
@@ -45,8 +35,7 @@ jobs:
           else
             echo "未配置 QIYU_KEYSTORE，用 AGP 自动 debug keystore"
           fi
-          gradle assembleDebug --no-daemon -x lint $( [ -n "${{ inputs.appChannel }}" ] && echo "-PappChannel=${{ inputs.appChannel }}" )
-          echo "构建渠道: $([ -n "${{ inputs.appChannel }}" ] && echo ${{ inputs.appChannel }} || echo stable)"
+          gradle assembleDebug --no-daemon -x lint
           # 断言：签名证书主体应为 QiyuBrowser（否则报错）
           APK=app/build/outputs/apk/debug/app-debug.apk
           if [ -n "${{ secrets.QIYU_KEYSTORE }}" ]; then

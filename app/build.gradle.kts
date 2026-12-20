@@ -33,8 +33,6 @@ android {
         targetSdk = 28
         versionCode = 43
         versionName = "2.2.1"
-        // 版本渠道：默认正式版(stable)；CI 传 -PappChannel=test 则标记为测试版。设置页“版本”行据此显示“正式版/测试版”。
-        resValue("string", "app_channel", (findProperty("appChannel") as String?) ?: "stable")
     }
 
     buildTypes {

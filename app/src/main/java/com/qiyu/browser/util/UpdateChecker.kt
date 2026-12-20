@@ -9,6 +9,7 @@ import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import org.json.JSONArray
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -21,6 +22,7 @@ import java.net.URL
 object UpdateChecker {
 
     private const val API_LATEST = "https://api.github.com/repos/qiyu666/brower/releases/latest"
+    private const val API_RELEASES = "https://api.github.com/repos/qiyu666/brower/releases?per_page=30"
     private const val PROXY_PREFIX = "https://gh-proxy.com/"
 
     data class UpdateInfo(
@@ -63,37 +65,50 @@ object UpdateChecker {
         }
     }
 
-    /** 拉取最新 Release（IO 线程调用），无 release / 失败返回 null */
-    fun fetchLatest(): UpdateInfo? {
+    /** 拉取“渠道内最新 Release”（IO 线程）。
+     *  [channel]：stable=取最新正式版（releases/latest，不含预发布）；test=取最新预发布/测试版（预览版）。失败返 null。 */
+    fun fetchLatest(channel: String = "stable"): UpdateInfo? {
+        val endpoint = if (channel == "test") API_RELEASES else API_LATEST
         return try {
-            val conn = URL(API_LATEST).openConnection() as HttpURLConnection
+            val conn = URL(endpoint).openConnection() as HttpURLConnection
             conn.connectTimeout = 15_000
             conn.readTimeout = 15_000
             conn.setRequestProperty("Accept", "application/vnd.github+json")
             if (conn.responseCode != 200) return null
-            val json = JSONObject(conn.inputStream.bufferedReader().readText())
-            val tag = json.optString("tag_name", "").removePrefix("v")
-            if (tag.isEmpty()) return null
-            val notes = json.optString("body", "").take(400)
-
-            var url = ""
-            val assets = json.optJSONArray("assets")
-            if (assets != null) {
-                for (i in 0 until assets.length()) {
-                    val a = assets.getJSONObject(i)
-                    if (a.optString("name", "").endsWith(".apk")) {
-                        url = a.optString("browser_download_url", "")
-                        if (url.isNotEmpty()) break
-                    }
+            val text = conn.inputStream.bufferedReader().readText()
+            if (channel == "test") {
+                val arr = JSONArray(text)
+                for (i in 0 until arr.length()) {
+                    val rel = arr.getJSONObject(i)
+                    if (rel.optBoolean("prerelease", false)) return parseRelease(rel)
                 }
-            }
-            if (url.isEmpty()) {
-                url = "https://github.com/qiyu666/brower/releases/download/${json.optString("tag_name")}/qiyu-browser.apk"
-            }
-            UpdateInfo(tag, notes, url)
+                null
+            } else parseRelease(JSONObject(text))
         } catch (e: Exception) {
             null
         }
+    }
+
+    /** 从单个 release 的 JSON 里取出 UpdateInfo（版本号/说明/apk 下载地址）。 */
+    private fun parseRelease(json: JSONObject): UpdateInfo? {
+        val tag = json.optString("tag_name", "").removePrefix("v")
+        if (tag.isEmpty()) return null
+        val notes = json.optString("body", "").take(400)
+        var url = ""
+        val assets = json.optJSONArray("assets")
+        if (assets != null) {
+            for (i in 0 until assets.length()) {
+                val a = assets.getJSONObject(i)
+                if (a.optString("name", "").endsWith(".apk")) {
+                    url = a.optString("browser_download_url", "")
+                    if (url.isNotEmpty()) break
+                }
+            }
+        }
+        if (url.isEmpty()) {
+            url = "https://github.com/qiyu666/brower/releases/download/${json.optString("tag_name")}/qiyu-browser.apk"
+        }
+        return UpdateInfo(tag, notes, url)
     }
 
     /** 目标版本是否比当前版本新（按 . 分段数字比较；无法解析时字符串不等即视为新） */

@@ -53,6 +53,13 @@ fun SettingsScreen(
     var langDialog by remember { mutableStateOf(false) }
     var downloadDirDialog by remember { mutableStateOf(false) }
     var updateState by remember { mutableStateOf<UpdateCheckState>(UpdateCheckState.Idle) }
+    val updatePrefs = remember { context.getSharedPreferences("nova_settings", android.content.Context.MODE_PRIVATE) }
+    var updateChannel by remember { mutableStateOf(updatePrefs.getString("update_channel", "stable") ?: "stable") }
+    var channelDialog by remember { mutableStateOf(false) }
+    fun setChannel(c: String) {
+        updateChannel = c
+        updatePrefs.edit().putString("update_channel", c).apply()
+    }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val dirPicker = rememberLauncherForActivityResult(
@@ -78,7 +85,7 @@ fun SettingsScreen(
             val current = try {
                 context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
             } catch (e: Exception) { "" }
-            val info = withContext(Dispatchers.IO) { UpdateChecker.fetchLatest() }
+            val info = withContext(Dispatchers.IO) { UpdateChecker.fetchLatest(updateChannel) }
             val newState: UpdateCheckState = when {
                 info == null -> UpdateCheckState.Failed(AppStrings.t("up_check_failed"))
                 !UpdateChecker.isNewer(info.version, current) -> UpdateCheckState.UpToDate(info.version)
@@ -209,6 +216,30 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { installPermPending = false }) { Text(AppStrings.t("up_perm_later")) }
+            }
+        )
+    }
+
+    // 版本渠道选择（正式版 / 测试版·预览版；默认正式版）
+    if (channelDialog) {
+        AlertDialog(
+            onDismissRequest = { channelDialog = false },
+            title = { Text("版本渠道") },
+            text = {
+                Column {
+                    Text("正式版：只接收正式版本更新。", style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(8.dp))
+                    Text("测试版（预览）：可获取预发布/测试版更新，用于尝鲜新功能。", style = MaterialTheme.typography.bodyMedium)
+                }
+            },
+            confirmButton = {
+                Row {
+                    TextButton(onClick = { setChannel("stable"); channelDialog = false }) { Text("正式版") }
+                    TextButton(onClick = { setChannel("test"); channelDialog = false }) { Text("测试版") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { channelDialog = false }) { Text("取消") }
             }
         )
     }
@@ -499,8 +530,9 @@ SettingRow(
             // About
             Spacer(modifier = Modifier.height(16.dp))
             SectionTitle(AppStrings.t("about"))
-            val channelLabel = if (context.getString(com.qiyu.browser.R.string.app_channel) == "stable") "正式版" else "测试版"
-            SettingRow(icon = {}, title = AppStrings.t("version"), value = viewModel.versionName + " · " + channelLabel) { startCheck() }
+            SettingRow(icon = {}, title = AppStrings.t("version"), value = viewModel.versionName) { startCheck() }
+            SettingRow(icon = {}, title = "版本渠道", value = if (updateChannel == "test") "测试版（预览）" else "正式版") { channelDialog = true }
+            Spacer(modifier = Modifier.height(32.dp))
             Spacer(modifier = Modifier.height(32.dp))
         }
     }
