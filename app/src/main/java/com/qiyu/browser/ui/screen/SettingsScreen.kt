@@ -499,7 +499,8 @@ SettingRow(
             // About
             Spacer(modifier = Modifier.height(16.dp))
             SectionTitle(AppStrings.t("about"))
-            SettingRow(icon = {}, title = AppStrings.t("version"), value = viewModel.versionName) { startCheck() }
+            val channelLabel = if (context.getString(com.qiyu.browser.R.string.app_channel) == "stable") "正式版" else "测试版"
+            SettingRow(icon = {}, title = AppStrings.t("version"), value = viewModel.versionName + " · " + channelLabel) { startCheck() }
             Spacer(modifier = Modifier.height(32.dp))
         }
     }
