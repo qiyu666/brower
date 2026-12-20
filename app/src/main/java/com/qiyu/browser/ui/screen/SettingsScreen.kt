@@ -96,31 +96,37 @@ fun SettingsScreen(
     }
 
     var dlJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val dlCancelled = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
 
     fun startDownload(info: UpdateChecker.UpdateInfo) {
+        dlCancelled.set(false)
         updateState = UpdateCheckState.Downloading(info, 0, 0L)
         dlJob = scope.launch {
             val target = File(context.getExternalFilesDir(null), "updates/qiyu-browser-${info.version}.apk")
-            val ok = UpdateChecker.download(info.directUrl, target) { pct, speed ->
-                updateState = UpdateCheckState.Downloading(info, pct, speed)
+            val ok = UpdateChecker.download(
+                info.directUrl,
+                target,
+                onProgress = { pct, speed -> if (!dlCancelled.get()) updateState = UpdateCheckState.Downloading(info, pct, speed) },
+                shouldCancel = { dlCancelled.get() }
+            )
+            val newState: UpdateCheckState = when {
+                dlCancelled.get() -> {
+                    target.delete()
+                    UpdateCheckState.Idle   // 已取消 → 不弹失败/成功
+                }
+                ok -> UpdateCheckState.ReadyToInstall(target, info.version)
+                else -> UpdateCheckState.Failed(AppStrings.t("up_dl_failed"))
             }
-            val newState: UpdateCheckState = if (ok) {
-                UpdateCheckState.ReadyToInstall(target, info.version)
-            } else {
-                UpdateCheckState.Failed(AppStrings.t("up_dl_failed"))
-            }
-            updateState = newState
+            if (!dlCancelled.get()) updateState = newState
+            dlJob = null
         }
     }
 
-    /** 取消下载：立即回 Idle + 删部分文件 + cancel 下载协程。 */
+    /** 取消下载：置标志让阻塞读循环自行 break + 立即回 Idle。 */
     fun cancelDownload() {
-        val st = updateState
-        if (st !is UpdateCheckState.Downloading) return
+        if (updateState !is UpdateCheckState.Downloading) return
         updateState = UpdateCheckState.Idle
-        File(context.getExternalFilesDir(null), "updates/qiyu-browser-${st.info.version}.apk").delete()
-        dlJob?.cancel()
-        dlJob = null
+        dlCancelled.set(true)
     }
 
     var installPermPending by remember { mutableStateOf(false) }

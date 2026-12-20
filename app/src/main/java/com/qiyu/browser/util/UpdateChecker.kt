@@ -132,15 +132,24 @@ object UpdateChecker {
 
     /**
      * 下载 APK 到 [dest]：先直连，IOException（不通/超时太慢）自动切 gh-proxy 重试。
-     * onProgress(pct, speedBytesPerSec) 回调（可能在 IO 线程执行）；取消由调用方 cancel 协程完成。
+     * onProgress(pct, speedBytesPerSec) 回调（可能在 IO 线程执行）；[shouldCancel] 返回 true 时中断（取消由调用方置标志，阻塞读循环逐块检测）。
      */
-    suspend fun download(directUrl: String, dest: File, onProgress: (Int, Long) -> Unit): Boolean =
-        withContext(Dispatchers.IO) {
-            tryDownload(directUrl, dest, onProgress) ||
-                tryDownload(PROXY_PREFIX + directUrl, dest, onProgress)
-        }
+    suspend fun download(
+        directUrl: String,
+        dest: File,
+        onProgress: (Int, Long) -> Unit,
+        shouldCancel: () -> Boolean
+    ): Boolean = withContext(Dispatchers.IO) {
+        tryDownload(directUrl, dest, onProgress, shouldCancel) ||
+            (!shouldCancel() && tryDownload(PROXY_PREFIX + directUrl, dest, onProgress, shouldCancel))
+    }
 
-    private fun tryDownload(url: String, dest: File, onProgress: (Int, Long) -> Unit): Boolean {
+    private fun tryDownload(
+        url: String,
+        dest: File,
+        onProgress: (Int, Long) -> Unit,
+        shouldCancel: () -> Boolean
+    ): Boolean {
         dest.parentFile?.mkdirs()
         dest.delete()
         return try {
@@ -150,6 +159,7 @@ object UpdateChecker {
             if (conn.responseCode != 200) return false
             val total = conn.contentLengthLong
             var read = 0L
+            var cancelled = false
             conn.inputStream.use { input ->
                 dest.outputStream().use { out ->
                     val buf = ByteArray(64 * 1024)
@@ -157,13 +167,14 @@ object UpdateChecker {
                     var lastReportBytes = 0L
                     var lastReportNanos = System.nanoTime()
                     while (true) {
+                        if (shouldCancel()) { cancelled = true; break }
                         val n = input.read(buf)
                         if (n < 0) break
                         out.write(buf, 0, n)
                         read += n
                         if (total > 0) {
                             val pct = (read * 100 / total).toInt()
-                            if (pct - lastReported >= 5) {
+                            if (pct - lastReported >= 1) {
                                 val now = System.nanoTime()
                                 val dt = (now - lastReportNanos).coerceAtLeast(1L)
                                 val speed = (read - lastReportBytes) * 1_000_000_000L / dt
@@ -176,7 +187,8 @@ object UpdateChecker {
                     }
                 }
             }
-            if (read == 0L) return false
+            if (cancelled) { dest.delete(); return false }
+            if (read == 0L) { dest.delete(); return false }
             onProgress(100, 0L)
             true
         } catch (e: Exception) {
