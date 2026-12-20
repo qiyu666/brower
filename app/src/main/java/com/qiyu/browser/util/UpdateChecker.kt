@@ -140,8 +140,9 @@ object UpdateChecker {
         onProgress: (Int, Long) -> Unit,
         shouldCancel: () -> Boolean
     ): Boolean = withContext(Dispatchers.IO) {
-        tryDownload(directUrl, dest, onProgress, shouldCancel) ||
-            (!shouldCancel() && tryDownload(PROXY_PREFIX + directUrl, dest, onProgress, shouldCancel))
+        // 默认先走 gh-proxy.com（国内直连 GitHub 常不通/超时）；代理也失败再回退直连。
+        tryDownload(PROXY_PREFIX + directUrl, dest, onProgress, shouldCancel) ||
+            (!shouldCancel() && tryDownload(directUrl, dest, onProgress, shouldCancel))
     }
 
     private fun tryDownload(
@@ -163,7 +164,6 @@ object UpdateChecker {
             conn.inputStream.use { input ->
                 dest.outputStream().use { out ->
                     val buf = ByteArray(64 * 1024)
-                    var lastReported = 0
                     var lastReportBytes = 0L
                     var lastReportNanos = System.nanoTime()
                     while (true) {
@@ -172,17 +172,15 @@ object UpdateChecker {
                         if (n < 0) break
                         out.write(buf, 0, n)
                         read += n
-                        if (total > 0) {
-                            val pct = (read * 100 / total).toInt()
-                            if (pct - lastReported >= 1) {
-                                val now = System.nanoTime()
-                                val dt = (now - lastReportNanos).coerceAtLeast(1L)
-                                val speed = (read - lastReportBytes) * 1_000_000_000L / dt
-                                lastReported = pct
-                                lastReportBytes = read
-                                lastReportNanos = now
-                                onProgress(pct, speed)
-                            }
+                        // 每秒上报一次（进度 + 速度），不受 1% 边界限制
+                        val now = System.nanoTime()
+                        if (now - lastReportNanos >= 1_000_000_000L) {
+                            val dt = now - lastReportNanos
+                            val speed = (read - lastReportBytes) * 1_000_000_000L / dt
+                            val pct = if (total > 0) (read * 100 / total).toInt() else 0
+                            lastReportBytes = read
+                            lastReportNanos = now
+                            onProgress(pct, speed)
                         }
                     }
                 }
