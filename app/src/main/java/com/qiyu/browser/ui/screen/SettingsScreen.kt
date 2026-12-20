@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.core.content.FileProvider
 import com.qiyu.browser.util.AppStrings
 import com.qiyu.browser.ui.component.UsageStatsDialog
+import com.qiyu.browser.ui.component.MarkdownText
 import com.qiyu.browser.util.UpdateChecker
 import com.qiyu.browser.viewmodel.SettingsViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -255,7 +256,10 @@ fun SettingsScreen(
         is UpdateCheckState.NewVersion -> AlertDialog(
             onDismissRequest = { updateState = UpdateCheckState.Idle },
             title = { Text(AppStrings.t("up_new") + " v" + st.info.version) },
-            text = { Text(if (st.info.notes.isNotEmpty()) st.info.notes else AppStrings.t("up_downloading")) },
+            text = {
+                if (st.info.notes.isNotEmpty()) MarkdownText(st.info.notes)
+                else Text(AppStrings.t("up_downloading"))
+            },
             confirmButton = {
                 TextButton(onClick = { startDownload(st.info) }) { Text(AppStrings.t("up_update")) }
             },
