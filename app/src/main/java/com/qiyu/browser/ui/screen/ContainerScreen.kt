@@ -12,6 +12,9 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.activity.result.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import android.net.Uri
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -74,6 +77,59 @@ fun ContainerScreen(onBack: () -> Unit) {
     var createJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var ptyReady by remember { mutableStateOf(false) }
     val lastEnterAt = remember { longArrayOf(0L) }   // 防连点：几百 ms 内重复“进入”忽略，避免连开多个 proot 崩溃
+
+    // 容器导入 / 导出
+    var importBusy by remember { mutableStateOf(false) }
+    var importProg by remember { mutableStateOf(0) }
+    var importCancel by remember { mutableStateOf(false) }
+    var exportKey by remember { mutableStateOf("") }
+    var exportBusy by remember { mutableStateOf(false) }
+    var exportProg by remember { mutableStateOf(0) }
+    var exportCancel by remember { mutableStateOf(false) }
+    val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { u ->
+            importBusy = true; importProg = 0; importCancel = false
+            scope.launch {
+                var err = ""; var key = ""
+                try {
+                    key = withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(u)!!.use { ins ->
+                            engine.importInstance(ins, { p, _ -> main.post { importProg = p } }, { importCancel })
+                        }
+                    }
+                } catch (e: Exception) { err = e.message ?: "导入失败" }
+                importBusy = false
+                main.post {
+                    android.widget.Toast.makeText(context, if (err.isEmpty()) "已导入容器 $key" else err,
+                        if (err.isEmpty()) android.widget.Toast.LENGTH_SHORT else android.widget.Toast.LENGTH_LONG).show()
+                    if (err.isEmpty()) tick++
+                }
+            }
+        }
+    }
+    val exportPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/gzip")) { uri ->
+        uri?.let { u ->
+            val key = exportKey
+            exportBusy = true; exportProg = 0; exportCancel = false
+            scope.launch {
+                var ok = false; var err = ""
+                try {
+                    ok = withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(u)!!.use { os ->
+                            engine.exportInstance(key, os, { p, _ -> main.post { exportProg = p } }, { exportCancel })
+                        }
+                    }
+                } catch (e: Exception) { ok = false; err = e.message ?: "导出失败" }
+                exportBusy = false
+                main.post {
+                    val msg = if (exportCancel) "已取消导出" else if (ok) "已导出 $key.tar.gz" else (if (err.isNotEmpty()) "导出失败: $err" else "导出失败")
+                    android.widget.Toast.makeText(context, msg, if (ok) android.widget.Toast.LENGTH_SHORT else android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+    fun startImport() { importPicker.launch(arrayOf("application/gzip", "application/x-tar", "application/octet-stream", "*/*")) }
+    fun startExport(key: String) { exportKey = key; exportPicker.launch(key + ".tar.gz") }
     // 进入容器后轮询 pty.hasOutput：首条提示符出来前显示“正在启动”，出来后清除
     LaunchedEffect(active) {
         val p = pty ?: return@LaunchedEffect
@@ -263,12 +319,18 @@ fun ContainerScreen(onBack: () -> Unit) {
                     )
                 }
                 item {
-                    TextButton(onClick = { showOnboarding = true }) {
-                        Text(AppStrings.t("ob_reconfig"))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { showOnboarding = true }) {
+                            Text(AppStrings.t("ob_reconfig"))
+                        }
+                        OutlinedButton(onClick = { startImport() }, shape = RoundedCornerShape(10.dp)) {
+                            Text(AppStrings.t("container_import"))
+                        }
                     }
                 }
                 items(engine.distros) { d ->
                     val instances = engine.instancesOf(d)
+                    if (d.importOnly && instances.isEmpty()) return@items   // 空的“自定义/导入”区不显示卡片
                     val baseReady = instances.isNotEmpty() && engine.isReady(d.id)
                     val activeKey = active?.let { if (it.first.id == d.id) it.second else null }
                     key(listOf(d.id, dlVersion)) {
@@ -293,6 +355,7 @@ fun ContainerScreen(onBack: () -> Unit) {
                         },
                         onEnter = { key -> enterInstance(d, key) },
                         onDelete = { key -> deleteInstance(key) },
+                        onExport = { key -> startExport(key) },
                         onCreate = { createFor = d },
                         checkUsable = { engine.isUsable(it) },
                         onRecreate = { key -> recreateOne(key) },
@@ -341,6 +404,36 @@ fun ContainerScreen(onBack: () -> Unit) {
             }
         }
     }
+
+    // 导入 / 导出 进度对话框
+    if (importBusy) {
+        AlertDialog(
+            onDismissRequest = { importCancel = true },
+            title = { Text("正在导入容器…") },
+            text = {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("导入中 $importProg%", style = MaterialTheme.typography.bodyMedium)
+                    LinearProgressIndicator(progress = { importProg / 100f }, Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { importCancel = true }) { Text("取消") } }
+        )
+    }
+    if (exportBusy) {
+        AlertDialog(
+            onDismissRequest = { exportCancel = true },
+            title = { Text("正在导出 $exportKey …") },
+            text = {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("导出中 $exportProg%", style = MaterialTheme.typography.bodyMedium)
+                    LinearProgressIndicator(progress = { exportProg / 100f }, Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { exportCancel = true }) { Text("取消") } }
+        )
+    }
 }
 
 /** 字节/秒 格式化成人类可读（xx KB/s 或 x.x MB/s）。 */
@@ -363,6 +456,7 @@ private fun DistroCard(
     onDownload: () -> Unit,
     onEnter: (String) -> Unit,
     onDelete: (String) -> Unit,
+    onExport: (String) -> Unit,
     onCreate: () -> Unit,
     checkUsable: (String) -> Boolean,
     onRecreate: (String) -> Unit,
@@ -399,7 +493,7 @@ private fun DistroCard(
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
                 }
             }
-            if (!baseReady) {
+            if (!baseReady && !distro.importOnly) {
                 if (!isDl) {
                     Button(onClick = onDownload, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
                         Text(AppStrings.t("container_download"), style = MaterialTheme.typography.bodyMedium)
@@ -421,17 +515,18 @@ private fun DistroCard(
                             when {
                                 usable -> Button(onClick = { onEnter(key) }, shape = RoundedCornerShape(9.dp),
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 3.dp)) { Text(AppStrings.t("container_enter")) }
-                                i > 0 -> TextButton(onClick = { onRecreate(key) }) { Text("重新复制") }
+                                i > 0 && !distro.importOnly -> TextButton(onClick = { onRecreate(key) }) { Text("重新复制") }
                                 else -> Unit
                             }
-                            // 基础容器始终提供「重新下载」（强制重拉源 tar、替换 rootfs），即使“看起来可用”也能刷新
-                            if (i == 0) TextButton(onClick = { onRecreate(key) }) { Text("重新下载") }
+                            // 基础容器始终提供「重新下载」（强制重拉源 tar、替换 rootfs）；自定义/导入项无 base 源，不显示
+                            if (i == 0 && !distro.importOnly) TextButton(onClick = { onRecreate(key) }) { Text("重新下载") }
+                            TextButton(onClick = { onExport(key) }) { Text(AppStrings.t("container_export")) }
                             IconButton(onClick = { onDelete(key) }) {
                                 Icon(Icons.Default.Delete, "删除", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.size(18.dp))
                             }
                         }
                     }
-                    OutlinedButton(onClick = { if (creating) onCancelCreate() else onCreate() },
+                    if (!distro.importOnly) OutlinedButton(onClick = { if (creating) onCancelCreate() else onCreate() },
                         shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().padding(top = 2.dp)) {
                         Icon(if (creating) Icons.Default.Close else Icons.Default.Add, null, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.width(6.dp))

@@ -5,10 +5,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import android.system.Os
 import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 import java.security.MessageDigest
 
 /** 容器(pRoot) 引擎：下载发行版 rootfs、解压、起 proot shell。 */
@@ -30,13 +32,16 @@ class ContainerEngine(context: Context) {
         val id: String,
         val labelKey: String,
         val file: String,
-        val sizeKey: String
+        val sizeKey: String,
+        val importOnly: Boolean = false
     )
 
     val distros = listOf(
         DistroInfo("alpine", "container_alpine", "alpine-arm64.tar.gz", "container_size_a"),
         DistroInfo("debian", "container_debian", "debian-arm64.tar.gz", "container_size_d"),
-        DistroInfo("ubuntu", "container_ubuntu", "ubuntu-arm64.tar.gz", "container_size_u")
+        DistroInfo("ubuntu", "container_ubuntu", "ubuntu-arm64.tar.gz", "container_size_u"),
+        // “自定义/导入”区：存导入的容器档案（不依赖已下载的 base rootfs）；importOnly=不发下载/新建按钮。
+        DistroInfo("custom", "container_custom", "", "container_size_c", importOnly = true)
     )
 
     private fun rootfsDir(id: String) = File(app.noBackupFilesDir, "container/$id")
@@ -972,18 +977,147 @@ SSHCFG
         return Triple(proot, args, env)
     }
 
+    /** 实例键 → 所属发行版（基础/副本都归到基础类型；custom 归到 importOnly 项）。 */
+    fun distroInfoOf(key: String): DistroInfo? = distros.firstOrNull { it.id == instanceKeyOf(key) }
+
+    /** 导出某容器实例为 tar.gz 档案（ustar，保留软链/可执行位），供分享/备份/再导入。IO 线程。取消/缺 bin 返 false。 */
+    suspend fun exportInstance(key: String, out: OutputStream, onProgress: (Int, Long) -> Unit = { _, _ -> }, shouldCancel: () -> Boolean = { false }): Boolean =
+        withContext(Dispatchers.IO) {
+            val srcDir = rootfsDir(key)
+            if (!File(srcDir, "bin").exists()) return@withContext false
+            // BFS 收集条目（不递归进软链目录；软链当普通条目写）
+            val entries = ArrayList<File>()
+            val q = ArrayDeque<File>()
+            q.add(srcDir)
+            while (q.isNotEmpty()) {
+                val f = q.removeFirst()
+                entries.add(f)
+                if (f.isDirectory && !java.nio.file.Files.isSymbolicLink(f.toPath())) {
+                    f.listFiles()?.sortedBy { it.name }?.forEach { q.add(it) }
+                }
+            }
+            val total = entries.size
+            GZIPOutputStream(out.buffered()).buffered().use { tar ->
+                var done = 0
+                for (f in entries) {
+                    if (shouldCancel()) return@withContext false
+                    val rel = f.relativeTo(srcDir).path
+                    if (rel.isNotEmpty()) writeTarEntry(tar, f, rel)
+                    done++
+                    if (done % 50 == 0 || done == total) onProgress(done * 100 / total, 0L)
+                }
+                tar.write(ByteArray(1024))   // 两个全 0 块结尾
+            }
+            true
+        }
+
+    /** 导入容器档案（tar.gz）为新实例，挂到「自定义」区，不依赖已下载的 base rootfs。IO 线程。返回新实例键。 */
+    suspend fun importInstance(archive: InputStream, onProgress: (Int, Long) -> Unit = { _, _ -> }, shouldCancel: () -> Boolean = { false }): String =
+        withContext(Dispatchers.IO) {
+            val custom = distros.first { it.importOnly }
+            val key = nextInstanceKey(custom)
+            val dest = rootfsDir(key)
+            onProgress(5, 0L)
+            dest.deleteDir()
+            dest.mkdirs()
+            var ok = false
+            try {
+                extractTarGzStream(archive, dest, shouldCancel)
+                ok = !shouldCancel() && shellPresent(dest)
+            } catch (e: Throwable) {
+                android.util.Log.w("QContainer", "import 异常: " + (e.message ?: e.javaClass.name))
+                ok = false
+            }
+            if (!ok) {
+                dest.deleteDir()
+                if (shouldCancel()) return@withContext key   // 取消：已清理，返回键由 UI 处理
+                throw IllegalStateException("导入失败：档案无效或解压后缺 /bin/sh")
+            }
+            // 开箱即用（noaudit/ca/etc/shim/passwd），与 createInstance 的 tar 分支一致
+            installNoaudit(dest); installCaBundle(key); provisionSystemEtc(key); provisionBusyboxApplets(key); installRootShim(key); ensureRootPasswd(key)
+            onProgress(100, 0L)
+            key
+        }
+
+    // ---------- tar(.gz) 写（ustar 最小实现，与 extractTarGzStream 对应：普通文件 / 目录 / 符号链接） ----------
+
+    private fun writeTarEntry(tar: OutputStream, f: File, rel: String) {
+        val isLink = java.nio.file.Files.isSymbolicLink(f.toPath())
+        val isDir = f.isDirectory && !isLink
+        val link = if (isLink) runCatching { java.nio.file.Files.readSymbolicLink(f.toPath()).toString() }.getOrDefault("") else ""
+        val size = if (isLink || isDir) 0L else f.length()
+        val mode = when { isDir -> 0x1EDL; isLink -> 0x1FFL; f.canExecute() -> 0x1EDL; else -> 0x1A4L }
+        val typeflag = when { isDir -> '5'; isLink -> '2'; else -> '0' }
+        val (namePart, prePart) = tarSplitName(rel)
+        val h = ByteArray(512)
+        putTarStr(h, 0, 100, namePart)
+        putTarStr(h, 345, 155, prePart)
+        putTarOctal(h, 100, 8, mode)
+        putTarOctal(h, 108, 8, 0)
+        putTarOctal(h, 116, 8, 0)
+        putTarOctal(h, 124, 12, size)
+        putTarOctal(h, 136, 12, 0)
+        for (i in 148 until 156) h[i] = ' '.code.toByte()
+        h[156] = typeflag.code.toByte()
+        putTarStr(h, 157, 100, link)
+        val magic = "ustar\0"
+        for (i in magic.indices) h[257 + i] = magic[i].code.toByte()
+        h[263] = '0'.code.toByte(); h[264] = '0'.code.toByte()
+        var sum = 0L
+        for (i in 0 until 512) sum += (h[i].toInt() and 0xFF)
+        putTarOctal(h, 148, 8, sum)
+        tar.write(h)
+        if (!isDir && !isLink) {
+            f.inputStream().use { ins ->
+                val buf = ByteArray(8192)
+                var written = 0L
+                while (written < size) {
+                    val n = ins.read(buf, 0, minOf(buf.size, (size - written).toInt()))
+                    if (n <= 0) break
+                    tar.write(buf, 0, n); written += n
+                }
+                val pad = (512 - (size % 512)) % 512
+                if (pad > 0) tar.write(ByteArray(pad.toInt()))
+            }
+        }
+    }
+
+    private fun putTarStr(h: ByteArray, start: Int, len: Int, s: String) {
+        val b = s.toByteArray(Charsets.UTF_8)
+        for (i in 0 until minOf(b.size, len)) h[start + i] = b[i]
+    }
+
+    private fun putTarOctal(h: ByteArray, start: Int, len: Int, v: Long) {
+        val s = if (v == 0L) "0" else v.toString(8)
+        for (i in 0 until len) h[start + i] = if (i < s.length) s[i].code.toByte() else ' '.code.toByte()
+    }
+
+    /** ustar：路径 >100 字节时按 '/' 拆成 prefix+name；容器路径一般较短，放不下则退化（可能截断）。 */
+    private fun tarSplitName(name: String): Pair<String, String> {
+        if (name.length <= 100) return name to ""
+        var cut = name.lastIndexOf('/')
+        while (cut in 1..name.length && name.length - cut - 1 > 100) cut = name.lastIndexOf('/', cut - 1)
+        if (cut <= 0 || name.substring(0, cut).length > 155) return name to ""
+        return name.substring(cut + 1) to name.substring(0, cut)
+    }
+
     // ---------- tar(.gz) 解压（ustar 最小实现：普通文件 / 目录 / 符号链接） ----------
 
-    private fun extractTarGz(tgz: File, dest: File) {
-        tgz.inputStream().buffered().use { gz ->
-            GZIPInputStream(gz).buffered().use { tar ->
-                val block = ByteArray(512)
+    private fun extractTarGz(tgz: File, dest: File, shouldCancel: () -> Boolean = { false }) {
+        tgz.inputStream().use { ins -> extractTarGzStream(ins, dest, shouldCancel) }
+    }
+
+    /** 从流解 tar.gz（ustar）。[shouldCancel] 返 true 时中断。 */
+    private fun extractTarGzStream(ins: InputStream, dest: File, shouldCancel: () -> Boolean = { false }) {
+        GZIPInputStream(ins.buffered()).buffered().use { tar ->
+            val block = ByteArray(512)
                 var zeroBlocks = 0
                 var longName: String? = null
                 var longLink: String? = null
                 var paxPath: String? = null
                 var paxLink: String? = null
                 while (readFull(tar, block)) {
+                    if (shouldCancel()) return@use
                     if (isZeroBlock(block)) {
                         zeroBlocks++
                         if (zeroBlocks >= 2) break
@@ -1051,7 +1185,6 @@ SSHCFG
                     if (!regular) skipN(tar, size)
                     skipN(tar, padFor(size))
                 }
-            }
         }
     }
 
