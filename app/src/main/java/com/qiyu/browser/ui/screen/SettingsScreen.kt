@@ -53,6 +53,8 @@ fun SettingsScreen(
     var langDialog by remember { mutableStateOf(false) }
     var downloadDirDialog by remember { mutableStateOf(false) }
     var updateState by remember { mutableStateOf<UpdateCheckState>(UpdateCheckState.Idle) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val updatePrefs = remember { context.getSharedPreferences("nova_settings", android.content.Context.MODE_PRIVATE) }
     var updateChannel by remember { mutableStateOf(updatePrefs.getString("update_channel", "stable") ?: "stable") }
     var channelDialog by remember { mutableStateOf(false) }
@@ -60,8 +62,6 @@ fun SettingsScreen(
         updateChannel = c
         updatePrefs.edit().putString("update_channel", c).apply()
     }
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
     val dirPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri: Uri? ->
