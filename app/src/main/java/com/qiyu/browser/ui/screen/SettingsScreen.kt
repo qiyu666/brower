@@ -95,12 +95,14 @@ fun SettingsScreen(
         }
     }
 
+    var dlJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
     fun startDownload(info: UpdateChecker.UpdateInfo) {
-        updateState = UpdateCheckState.Downloading(info, 0)
-        scope.launch {
+        updateState = UpdateCheckState.Downloading(info, 0, 0L)
+        dlJob = scope.launch {
             val target = File(context.getExternalFilesDir(null), "updates/qiyu-browser-${info.version}.apk")
-            val ok = UpdateChecker.download(info.directUrl, target) { pct ->
-                updateState = UpdateCheckState.Downloading(info, pct)
+            val ok = UpdateChecker.download(info.directUrl, target) { pct, speed ->
+                updateState = UpdateCheckState.Downloading(info, pct, speed)
             }
             val newState: UpdateCheckState = if (ok) {
                 UpdateCheckState.ReadyToInstall(target, info.version)
@@ -109,6 +111,16 @@ fun SettingsScreen(
             }
             updateState = newState
         }
+    }
+
+    /** 取消下载：立即回 Idle + 删部分文件 + cancel 下载协程。 */
+    fun cancelDownload() {
+        val st = updateState
+        if (st !is UpdateCheckState.Downloading) return
+        updateState = UpdateCheckState.Idle
+        File(context.getExternalFilesDir(null), "updates/qiyu-browser-${st.info.version}.apk").delete()
+        dlJob?.cancel()
+        dlJob = null
     }
 
     var installPermPending by remember { mutableStateOf(false) }
@@ -303,11 +315,15 @@ fun SettingsScreen(
             text = {
                 Column(Modifier.fillMaxWidth()) {
                     Text(AppStrings.t("up_downloading") + " v" + st.info.version + "… " + st.progress + "%")
+                    if (st.speed > 0) Text(speedText(st.speed), style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(12.dp))
                     LinearProgressIndicator(progress = { st.progress / 100f }, Modifier.fillMaxWidth())
                 }
             },
-            confirmButton = {}
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { cancelDownload() }) { Text("取消") }
+            }
         )
         is UpdateCheckState.ReadyToInstall -> AlertDialog(
             onDismissRequest = { updateState = UpdateCheckState.Idle },
@@ -643,6 +659,13 @@ SettingRow(
     }
 }
 
+/** 下载速度格式化：字节/秒 → 可读（MB/s / KB/s / B/s）。 */
+private fun speedText(bps: Long): String = when {
+    bps >= 1_000_000 -> String.format("%.1f MB/s", bps / 1_000_000.0)
+    bps >= 1_000 -> String.format("%.1f KB/s", bps / 1_000.0)
+    else -> "${bps} B/s"
+}
+
 @Composable
 private fun SectionTitle(text: String) {
     Text(
@@ -659,7 +682,7 @@ private interface UpdateCheckState {
     object Checking : UpdateCheckState
     data class UpToDate(val latestVersion: String) : UpdateCheckState
     data class NewVersion(val info: UpdateChecker.UpdateInfo) : UpdateCheckState
-    data class Downloading(val info: UpdateChecker.UpdateInfo, val progress: Int) : UpdateCheckState
+    data class Downloading(val info: UpdateChecker.UpdateInfo, val progress: Int, val speed: Long) : UpdateCheckState
     data class ReadyToInstall(val file: File, val version: String) : UpdateCheckState
     data class Failed(val message: String) : UpdateCheckState
 }

@@ -132,15 +132,15 @@ object UpdateChecker {
 
     /**
      * 下载 APK 到 [dest]：先直连，IOException（不通/超时太慢）自动切 gh-proxy 重试。
-     * onProgress 回调 0-100（可能在 IO 线程执行）。返回是否成功。
+     * onProgress(pct, speedBytesPerSec) 回调（可能在 IO 线程执行）；取消由调用方 cancel 协程完成。
      */
-    suspend fun download(directUrl: String, dest: File, onProgress: (Int) -> Unit): Boolean =
+    suspend fun download(directUrl: String, dest: File, onProgress: (Int, Long) -> Unit): Boolean =
         withContext(Dispatchers.IO) {
             tryDownload(directUrl, dest, onProgress) ||
                 tryDownload(PROXY_PREFIX + directUrl, dest, onProgress)
         }
 
-    private fun tryDownload(url: String, dest: File, onProgress: (Int) -> Unit): Boolean {
+    private fun tryDownload(url: String, dest: File, onProgress: (Int, Long) -> Unit): Boolean {
         dest.parentFile?.mkdirs()
         dest.delete()
         return try {
@@ -154,6 +154,8 @@ object UpdateChecker {
                 dest.outputStream().use { out ->
                     val buf = ByteArray(64 * 1024)
                     var lastReported = 0
+                    var lastReportBytes = 0L
+                    var lastReportNanos = System.nanoTime()
                     while (true) {
                         val n = input.read(buf)
                         if (n < 0) break
@@ -162,15 +164,20 @@ object UpdateChecker {
                         if (total > 0) {
                             val pct = (read * 100 / total).toInt()
                             if (pct - lastReported >= 5) {
+                                val now = System.nanoTime()
+                                val dt = (now - lastReportNanos).coerceAtLeast(1L)
+                                val speed = (read - lastReportBytes) * 1_000_000_000L / dt
                                 lastReported = pct
-                                onProgress(pct)
+                                lastReportBytes = read
+                                lastReportNanos = now
+                                onProgress(pct, speed)
                             }
                         }
                     }
                 }
             }
             if (read == 0L) return false
-            onProgress(100)
+            onProgress(100, 0L)
             true
         } catch (e: Exception) {
             dest.delete()
