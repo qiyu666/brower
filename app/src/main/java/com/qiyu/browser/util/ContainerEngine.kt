@@ -1060,7 +1060,7 @@ SSHCFG
         for (i in 148 until 156) h[i] = ' '.code.toByte()
         h[156] = typeflag.code.toByte()
         putTarStr(h, 157, 100, link)
-        val magic = "ustar\0"
+        val magic = "ustar\u0000"
         for (i in magic.indices) h[257 + i] = magic[i].code.toByte()
         h[263] = '0'.code.toByte(); h[264] = '0'.code.toByte()
         var sum = 0L
