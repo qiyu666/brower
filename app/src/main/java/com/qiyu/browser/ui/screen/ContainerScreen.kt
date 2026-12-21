@@ -272,7 +272,7 @@ fun ContainerScreen(onBack: () -> Unit) {
                     onExport = { startExport(cell.key) },
                     onRename = { openRename(cell.key) },
                     onDelete = { deleteInstance(cell.key) },
-                    onRecreate = if (cell.d.importOnly) null else { recreateOne(cell.key) }
+                    onRecreate = if (cell.d.importOnly) null else ({ recreateOne(cell.key) })
                 )
             }
             is CellDownload -> DownloadCard(
