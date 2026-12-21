@@ -37,6 +37,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -138,6 +139,72 @@ fun ContainerScreen(onBack: () -> Unit) {
     fun openRename(key: String) {
         renameKey = key
         renameText = engine.containerName(key)
+    }
+
+    // 下载某发行版 rootfs（仅当尚无实例时可下；下载中不可重复）
+    fun startDownload(d: ContainerEngine.DistroInfo) {
+        if (downloadingIds.contains(d.id)) return
+        scope.launch {
+            downloadingIds.add(d.id); dlProgress[d.id] = 0; dlSpeed[d.id] = 0L; dlVersion++
+            val ok = engine.downloadAndExtract(d) { p, sp -> main.post { dlProgress[d.id] = p; dlSpeed[d.id] = sp; dlVersion++ } }
+            downloadingIds.remove(d.id); dlVersion++
+            if (ok) tick++
+        }
+    }
+
+    // 展平为“每实例一张卡 + 无实例发行版一张下载卡 + 有实例发行版一张新建卡”，再两两成行
+    val rows = remember(dlVersion, tick) {
+        val cells = buildList {
+            for (d in engine.distros) {
+                val insts = engine.instancesOf(d)
+                if (d.importOnly && insts.isEmpty()) continue
+                for (k in insts) add(CellInstance(d, k))
+                when {
+                    d.importOnly -> { }
+                    insts.isEmpty() -> add(CellDownload(d))
+                    else -> add(CellNew(d))
+                }
+            }
+        }
+        cells.chunked(2)
+    }
+
+    @Composable
+    fun cellView(cell: ContainerCell) {
+        when (cell) {
+            is CellInstance -> {
+                val idx = engine.instancesOf(cell.d).indexOf(cell.key) + 1
+                InstanceCard(
+                    accent = distroColor(cell.d.id),
+                    name = engine.containerName(cell.key).ifEmpty { "容器 #$idx" },
+                    systemLabel = AppStrings.t(cell.d.labelKey),
+                    space = engine.humanSize(engine.instanceSize(cell.key)),
+                    usable = engine.isUsable(cell.key),
+                    active = active?.second == cell.key,
+                    onEnter = { enterInstance(cell.d, cell.key) },
+                    onExport = { startExport(cell.key) },
+                    onRename = { openRename(cell.key) },
+                    onDelete = { deleteInstance(cell.key) },
+                    onRecreate = if (cell.d.importOnly) null else { recreateOne(cell.key) }
+                )
+            }
+            is CellDownload -> DownloadCard(
+                accent = distroColor(cell.d.id),
+                systemLabel = AppStrings.t(cell.d.labelKey),
+                sizeText = AppStrings.t(cell.d.sizeKey),
+                isDl = downloadingIds.contains(cell.d.id),
+                progress = dlProgress[cell.d.id] ?: 0,
+                speed = dlSpeed[cell.d.id] ?: 0L,
+                onDownload = { startDownload(cell.d) }
+            )
+            is CellNew -> NewCard(
+                accent = distroColor(cell.d.id),
+                systemLabel = AppStrings.t(cell.d.labelKey),
+                creating = creating && createFor?.id == cell.d.id,
+                onNew = { createFor = cell.d },
+                onCancel = { cancelCreate() }
+            )
+        }
     }
     // 进入容器后轮询 pty.hasOutput：首条提示符出来前显示“正在启动”，出来后清除
     LaunchedEffect(active) {
@@ -337,41 +404,14 @@ fun ContainerScreen(onBack: () -> Unit) {
                         }
                     }
                 }
-                items(engine.distros) { d ->
-                    val instances = engine.instancesOf(d)
-                    if (d.importOnly && instances.isEmpty()) return@items   // 空的“自定义/导入”区不显示卡片
-                    val baseReady = instances.isNotEmpty() && engine.isReady(d.id)
-                    val activeKey = active?.let { if (it.first.id == d.id) it.second else null }
-                    key(listOf(d.id, dlVersion)) {
-                    DistroCard(
-                        distro = d,
-                        instances = instances,
-                        activeKey = activeKey,
-                        isDl = downloadingIds.contains(d.id),
-                        progress = dlProgress[d.id] ?: 0,
-                        speedBps = dlSpeed[d.id] ?: 0L,
-                        baseReady = baseReady,
-                        creating = creating,
-                        onDownload = {
-                            if (!downloadingIds.contains(d.id) && !baseReady) {
-                                scope.launch {
-                                    downloadingIds.add(d.id); dlProgress[d.id] = 0; dlSpeed[d.id] = 0L; dlVersion++
-                                    val ok = engine.downloadAndExtract(d) { p, sp -> main.post { dlProgress[d.id] = p; dlSpeed[d.id] = sp; dlVersion++ } }
-                                    downloadingIds.remove(d.id); dlVersion++
-                                    if (ok) tick++
-                                }
-                            }
-                        },
-                        onEnter = { key -> enterInstance(d, key) },
-                        onDelete = { key -> deleteInstance(key) },
-                        onExport = { key -> startExport(key) },
-                        nameOf = { key -> engine.containerName(key) },
-                        onRename = { key -> openRename(key) },
-                        onCreate = { createFor = d },
-                        checkUsable = { engine.isUsable(it) },
-                        onRecreate = { key -> recreateOne(key) },
-                        onCancelCreate = { cancelCreate() }
-                    )
+                items(rows, key = { r -> r.joinToString("|") { it.cellKey() } }) { r ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Row(Modifier.weight(1f)) { cellView(r[0]) }
+                        if (r.size > 1) Row(Modifier.weight(1f)) { cellView(r[1]) } else Row(Modifier.weight(1f)) { }
                     }
                 }
                 item {
@@ -478,103 +518,116 @@ private fun fmtSpeed(bps: Long): String {
 }
 
 @Composable
-private fun DistroCard(
-    distro: ContainerEngine.DistroInfo,
-    instances: List<String>,
-    activeKey: String?,
-    isDl: Boolean,
-    progress: Int,
-    speedBps: Long,
-    baseReady: Boolean,
-    creating: Boolean,
-    onDownload: () -> Unit,
-    onEnter: (String) -> Unit,
-    onDelete: (String) -> Unit,
-    onExport: (String) -> Unit,
-    nameOf: (String) -> String,
-    onRename: (String) -> Unit,
-    onCreate: () -> Unit,
-    checkUsable: (String) -> Boolean,
-    onRecreate: (String) -> Unit,
-    onCancelCreate: () -> Unit
+private fun InstanceCard(
+    accent: Color,
+    name: String,
+    systemLabel: String,
+    space: String,
+    usable: Boolean,
+    active: Boolean,
+    onEnter: () -> Unit,
+    onExport: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onRecreate: (() -> Unit)?
 ) {
-    val accent = distroColor(distro.id)
     Card(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(accent.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
-                ) { Text(distro.id.take(1).uppercase(), color = accent, fontSize = 20.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace) }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(AppStrings.t(distro.labelKey), style = MaterialTheme.typography.titleMedium)
-                    Text(AppStrings.t(distro.sizeKey), style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // 容器名（+ 活动指示灯）
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(name, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (active) Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(accent))
+            }
+            // 系统 / 已占用
+            Text("系统：$systemLabel", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            Text("已占用：$space", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            // 主操作：进入
+            Button(onClick = onEnter, enabled = usable, shape = RoundedCornerShape(9.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp), modifier = Modifier.fillMaxWidth()) {
+                Text(if (usable) AppStrings.t("container_enter") else "已损坏，先重建", style = MaterialTheme.typography.bodyMedium)
+            }
+            // 次操作：导出 / 重命名 / 删除 / 重建
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                TextButton(onClick = onExport) { Text(AppStrings.t("container_export"), style = MaterialTheme.typography.bodySmall) }
+                IconButton(onClick = onRename) { Icon(Icons.Default.Edit, "重命名", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.size(17.dp)) }
+                IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, "删除", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.size(17.dp)) }
+                onRecreate?.let { rb -> TextButton(onClick = rb) { Text("重建", style = MaterialTheme.typography.bodySmall) } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadCard(
+    accent: Color, systemLabel: String, sizeText: String,
+    isDl: Boolean, progress: Int, speed: Long, onDownload: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                    Text(systemLabel.take(1).uppercase(), color = accent, fontSize = 18.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                 }
-                when {
-                    isDl -> Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            AppStrings.t("container_downloading").replace("{p}", progress.toString())
-                                + (if (speedBps > 0) " · " + fmtSpeed(speedBps) else ""),
-                            style = MaterialTheme.typography.labelSmall, color = accent)
-                        LinearProgressIndicator(progress = progress / 100f, modifier = Modifier.width(76.dp), color = accent,
-                            trackColor = accent.copy(alpha = 0.18f))
-                    }
-                    else -> Text("${instances.size} 个容器", style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                Column(Modifier.weight(1f)) {
+                    Text(systemLabel, style = MaterialTheme.typography.titleSmall)
+                    Text(sizeText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
                 }
             }
-            if (!baseReady && !distro.importOnly) {
-                if (!isDl) {
-                    Button(onClick = onDownload, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-                        Text(AppStrings.t("container_download"), style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
+            if (isDl) {
+                Text("下载中 $progress%" + (if (speed > 0) " · " + fmtSpeed(speed) else ""),
+                    style = MaterialTheme.typography.labelSmall, color = accent)
+                LinearProgressIndicator(progress = progress / 100f, modifier = Modifier.fillMaxWidth(), color = accent)
             } else {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    instances.forEachIndexed { i, key ->
-                        val usable = checkUsable(key)
-                        Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(nameOf(key).ifEmpty { "容器 #" + (i + 1) }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-                                Text(if (i == 0) "基础" else "副本", style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-                            }
-                            if (key == activeKey) {
-                                Box(Modifier.size(9.dp).clip(RoundedCornerShape(4.dp)).background(accent)); Spacer(Modifier.width(8.dp))
-                            }
-                            when {
-                                usable -> Button(onClick = { onEnter(key) }, shape = RoundedCornerShape(9.dp),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 3.dp)) { Text(AppStrings.t("container_enter")) }
-                                i > 0 && !distro.importOnly -> TextButton(onClick = { onRecreate(key) }) { Text("重新复制") }
-                                else -> Unit
-                            }
-                            // 基础容器始终提供「重新下载」（强制重拉源 tar、替换 rootfs）；自定义/导入项无 base 源，不显示
-                            if (i == 0 && !distro.importOnly) TextButton(onClick = { onRecreate(key) }) { Text("重新下载") }
-                            TextButton(onClick = { onExport(key) }) { Text(AppStrings.t("container_export")) }
-                            IconButton(onClick = { onRename(key) }) {
-                                Icon(Icons.Default.Edit, "重命名", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.size(18.dp))
-                            }
-                            IconButton(onClick = { onDelete(key) }) {
-                                Icon(Icons.Default.Delete, "删除", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                    if (!distro.importOnly) OutlinedButton(onClick = { if (creating) onCancelCreate() else onCreate() },
-                        shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().padding(top = 2.dp)) {
-                        Icon(if (creating) Icons.Default.Close else Icons.Default.Add, null, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (creating) "取消创建" else "新建容器（多占一份空间）", style = MaterialTheme.typography.bodyMedium)
-                    }
+                Button(onClick = onDownload, shape = RoundedCornerShape(9.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text(AppStrings.t("container_download"), style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
     }
+}
+
+@Composable
+private fun NewCard(accent: Color, systemLabel: String, creating: Boolean, onNew: () -> Unit, onCancel: () -> Unit) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("+ 新建容器", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text(systemLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+            OutlinedButton(onClick = { if (creating) onCancel() else onNew() }, shape = RoundedCornerShape(9.dp), modifier = Modifier.fillMaxWidth()) {
+                Icon(if (creating) Icons.Default.Close else Icons.Default.Add, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(if (creating) "取消创建" else "新建（多占一份空间）", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+}
+
+/** 容器列表页的网格单元格：实例卡 / 下载卡 / 新建卡。 */
+sealed class ContainerCell {
+    abstract fun cellKey(): String
+}
+data class CellInstance(val d: ContainerEngine.DistroInfo, val key: String) : ContainerCell() {
+    override fun cellKey() = "i" + key
+}
+data class CellDownload(val d: ContainerEngine.DistroInfo) : ContainerCell() {
+    override fun cellKey() = "d" + d.id
+}
+data class CellNew(val d: ContainerEngine.DistroInfo) : ContainerCell() {
+    override fun cellKey() = "n" + d.id
 }
 
 /** 发行版配色（Alpine 青、Debian 红、Ubuntu 橙），用于列表页图标/进度/强调。 */
