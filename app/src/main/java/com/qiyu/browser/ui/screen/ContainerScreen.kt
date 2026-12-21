@@ -169,43 +169,6 @@ fun ContainerScreen(onBack: () -> Unit) {
         cells.chunked(2)
     }
 
-    @Composable
-    fun cellView(cell: ContainerCell) {
-        when (cell) {
-            is CellInstance -> {
-                val idx = engine.instancesOf(cell.d).indexOf(cell.key) + 1
-                InstanceCard(
-                    accent = distroColor(cell.d.id),
-                    name = engine.containerName(cell.key).ifEmpty { "容器 #$idx" },
-                    systemLabel = AppStrings.t(cell.d.labelKey),
-                    space = engine.humanSize(engine.instanceSize(cell.key)),
-                    usable = engine.isUsable(cell.key),
-                    active = active?.second == cell.key,
-                    onEnter = { enterInstance(cell.d, cell.key) },
-                    onExport = { startExport(cell.key) },
-                    onRename = { openRename(cell.key) },
-                    onDelete = { deleteInstance(cell.key) },
-                    onRecreate = if (cell.d.importOnly) null else { recreateOne(cell.key) }
-                )
-            }
-            is CellDownload -> DownloadCard(
-                accent = distroColor(cell.d.id),
-                systemLabel = AppStrings.t(cell.d.labelKey),
-                sizeText = AppStrings.t(cell.d.sizeKey),
-                isDl = downloadingIds.contains(cell.d.id),
-                progress = dlProgress[cell.d.id] ?: 0,
-                speed = dlSpeed[cell.d.id] ?: 0L,
-                onDownload = { startDownload(cell.d) }
-            )
-            is CellNew -> NewCard(
-                accent = distroColor(cell.d.id),
-                systemLabel = AppStrings.t(cell.d.labelKey),
-                creating = creating && createFor?.id == cell.d.id,
-                onNew = { createFor = cell.d },
-                onCancel = { cancelCreate() }
-            )
-        }
-    }
     // 进入容器后轮询 pty.hasOutput：首条提示符出来前显示“正在启动”，出来后清除
     LaunchedEffect(active) {
         val p = pty ?: return@LaunchedEffect
@@ -292,6 +255,44 @@ fun ContainerScreen(onBack: () -> Unit) {
 
     // 取消卡住的“创建中”（重下载可能几十秒）：取消协程 + 清理半成品 + 复位
     fun cancelCreate() { createJob?.cancel() }
+
+    @Composable
+    fun cellView(cell: ContainerCell) {
+        when (cell) {
+            is CellInstance -> {
+                val idx = engine.instancesOf(cell.d).indexOf(cell.key) + 1
+                InstanceCard(
+                    accent = distroColor(cell.d.id),
+                    name = engine.containerName(cell.key).ifEmpty { "容器 #$idx" },
+                    systemLabel = AppStrings.t(cell.d.labelKey),
+                    space = engine.humanSize(engine.instanceSize(cell.key)),
+                    usable = engine.isUsable(cell.key),
+                    active = active?.second == cell.key,
+                    onEnter = { enterInstance(cell.d, cell.key) },
+                    onExport = { startExport(cell.key) },
+                    onRename = { openRename(cell.key) },
+                    onDelete = { deleteInstance(cell.key) },
+                    onRecreate = if (cell.d.importOnly) null else { recreateOne(cell.key) }
+                )
+            }
+            is CellDownload -> DownloadCard(
+                accent = distroColor(cell.d.id),
+                systemLabel = AppStrings.t(cell.d.labelKey),
+                sizeText = AppStrings.t(cell.d.sizeKey),
+                isDl = downloadingIds.contains(cell.d.id),
+                progress = dlProgress[cell.d.id] ?: 0,
+                speed = dlSpeed[cell.d.id] ?: 0L,
+                onDownload = { startDownload(cell.d) }
+            )
+            is CellNew -> NewCard(
+                accent = distroColor(cell.d.id),
+                systemLabel = AppStrings.t(cell.d.labelKey),
+                creating = creating && createFor?.id == cell.d.id,
+                onNew = { createFor = cell.d },
+                onCancel = { cancelCreate() }
+            )
+        }
+    }
 
     Column(
         Modifier
