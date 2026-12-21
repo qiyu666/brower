@@ -17,6 +17,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import android.net.Uri
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
@@ -74,7 +75,9 @@ fun ContainerScreen(onBack: () -> Unit) {
     var cmd by remember { mutableStateOf("") }
     var seq by remember { mutableIntStateOf(0) }
     var tick by remember { mutableIntStateOf(0) }
-    var createFor by remember { mutableStateOf<ContainerEngine.DistroInfo?>(null) }
+    var showCreate by remember { mutableStateOf(false) }
+    var createPick by remember { mutableStateOf<ContainerEngine.DistroInfo?>(null) }
+    var createName by remember { mutableStateOf("") }
     var creating by remember { mutableStateOf(false) }
     var createJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var ptyReady by remember { mutableStateOf(false) }
@@ -159,11 +162,7 @@ fun ContainerScreen(onBack: () -> Unit) {
                 val insts = engine.instancesOf(d)
                 if (d.importOnly && insts.isEmpty()) continue
                 for (k in insts) add(CellInstance(d, k))
-                when {
-                    d.importOnly -> { }
-                    insts.isEmpty() -> add(CellDownload(d))
-                    else -> add(CellNew(d))
-                }
+                if (!d.importOnly && insts.isEmpty()) add(CellDownload(d))   // 无实例 → 下载卡；新建改为顶部“创建容器”按钮
             }
         }
         cells.chunked(2)
@@ -234,11 +233,12 @@ fun ContainerScreen(onBack: () -> Unit) {
         }
     }
 
-    fun createOne(d: ContainerEngine.DistroInfo) {
+    fun createOne(d: ContainerEngine.DistroInfo, name: String = "") {
         creating = true
         createJob = scope.launch {
             try {
-                withContext(Dispatchers.IO) { engine.createInstance(d) { p, _ -> main.post { dlProgress[d.id] = p } } }
+                val key = withContext(Dispatchers.IO) { engine.createInstance(d) { p, _ -> main.post { dlProgress[d.id] = p } } }
+                if (name.isNotBlank()) engine.setContainerName(key, name)
                 tick++; dlVersion++
             } catch (e: kotlinx.coroutines.CancellationException) {
                 tick++; dlVersion++
@@ -250,7 +250,6 @@ fun ContainerScreen(onBack: () -> Unit) {
                 main.post { creating = false; createJob = null }
             }
         }
-        createFor = null
     }
 
     // 取消卡住的“创建中”（重下载可能几十秒）：取消协程 + 清理半成品 + 复位
@@ -283,13 +282,6 @@ fun ContainerScreen(onBack: () -> Unit) {
                 progress = dlProgress[cell.d.id] ?: 0,
                 speed = dlSpeed[cell.d.id] ?: 0L,
                 onDownload = { startDownload(cell.d) }
-            )
-            is CellNew -> NewCard(
-                accent = distroColor(cell.d.id),
-                systemLabel = AppStrings.t(cell.d.labelKey),
-                creating = creating && createFor?.id == cell.d.id,
-                onNew = { createFor = cell.d },
-                onCancel = { cancelCreate() }
             )
         }
     }
@@ -403,6 +395,16 @@ fun ContainerScreen(onBack: () -> Unit) {
                         OutlinedButton(onClick = { startImport() }, shape = RoundedCornerShape(10.dp)) {
                             Text(AppStrings.t("container_import"))
                         }
+                        OutlinedButton(
+                            onClick = {
+                                createPick = engine.distros.firstOrNull { !it.importOnly && engine.isReady(it.id) }
+                                createName = ""
+                                showCreate = true
+                            },
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(AppStrings.t("container_create"))
+                        }
                     }
                 }
                 items(rows, key = { r -> r.joinToString("|") { it.cellKey() } }) { r ->
@@ -427,29 +429,59 @@ fun ContainerScreen(onBack: () -> Unit) {
         }
         }
     }
-    if (createFor != null) {
-        val d = createFor!!
-        val baseBytes = engine.instanceSize(d.id)
+    // 创建容器：选系统（仅已下载 base 的可选）+ 自定义名（顶部“创建容器”按钮触发）
+    if (showCreate) {
+        val pick = createPick
         val free = engine.freeSpace()
-        val enough = free >= baseBytes
-        Dialog(onDismissRequest = { if (!creating) createFor = null }) {
+        val pickReady = pick != null && engine.isReady(pick.id)
+        Dialog(onDismissRequest = { if (!creating) showCreate = false }) {
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 modifier = Modifier.padding(24.dp).fillMaxWidth()
             ) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("新建容器", style = MaterialTheme.typography.titleMedium)
-                    Text("会新建一个独立容器，额外占用约 ${engine.humanSize(baseBytes)}（按当前基础容器实际大小）。\n设备剩余可用约 ${engine.humanSize(free)}。",
-                        style = MaterialTheme.typography.bodyMedium)
-                    if (!enough) Text("⚠ 剩余空间可能不足，创建可能失败；建议先清理空间或用更小的 Alpine。",
-                        color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("创建容器", style = MaterialTheme.typography.titleMedium)
+                    Text("选择系统：", style = MaterialTheme.typography.labelMedium)
+                    engine.distros.filter { !it.importOnly }.forEach { d ->
+                        val ready = engine.isReady(d.id)
+                        Row(
+                            Modifier.fillMaxWidth().clickable(enabled = !creating) { createPick = d }.padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                Modifier.size(20.dp).clip(CircleShape)
+                                    .border(2.dp, if (createPick?.id == d.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                            ) {
+                                if (createPick?.id == d.id) {
+                                    Box(Modifier.fillMaxSize().padding(5.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+                                }
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(AppStrings.t(d.labelKey), style = MaterialTheme.typography.bodyMedium)
+                                Text(AppStrings.t(d.sizeKey) + if (ready) "" else "（未下载）",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (ready) 0.5f else 0.85f))
+                            }
+                        }
+                    }
+                    TextField(
+                        value = createName,
+                        onValueChange = { createName = it },
+                        label = { Text("容器名（可选）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("剩余可用约 ${engine.humanSize(free)}" + (if (pickReady) "" else "；所选系统未下载，无法创建"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (pickReady) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f) else MaterialTheme.colorScheme.error)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         if (creating) {
-                            OutlinedButton(onClick = { cancelCreate(); createFor = null }) { Text("取消创建") }
+                            OutlinedButton(onClick = { cancelCreate(); showCreate = false }) { Text("取消创建") }
                         } else {
-                            TextButton(onClick = { createFor = null }) { Text("取消") }
-                            Button(onClick = { createOne(d) }, enabled = enough) { Text("创建") }
+                            TextButton(onClick = { showCreate = false }) { Text("取消") }
+                            Button(onClick = { createOne(pick!!, createName); showCreate = false }, enabled = pickReady) { Text("创建") }
                         }
                     }
                 }
@@ -598,26 +630,7 @@ private fun DownloadCard(
     }
 }
 
-@Composable
-private fun NewCard(accent: Color, systemLabel: String, creating: Boolean, onNew: () -> Unit, onCancel: () -> Unit) {
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("+ 新建容器", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-            Text(systemLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-            OutlinedButton(onClick = { if (creating) onCancel() else onNew() }, shape = RoundedCornerShape(9.dp), modifier = Modifier.fillMaxWidth()) {
-                Icon(if (creating) Icons.Default.Close else Icons.Default.Add, null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(if (creating) "取消创建" else "新建（多占一份空间）", style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-    }
-}
-
-/** 容器列表页的网格单元格：实例卡 / 下载卡 / 新建卡。 */
+/** 容器列表页的网格单元格：实例卡 / 下载卡。 */
 sealed class ContainerCell {
     abstract fun cellKey(): String
 }
@@ -626,9 +639,6 @@ data class CellInstance(val d: ContainerEngine.DistroInfo, val key: String) : Co
 }
 data class CellDownload(val d: ContainerEngine.DistroInfo) : ContainerCell() {
     override fun cellKey() = "d" + d.id
-}
-data class CellNew(val d: ContainerEngine.DistroInfo) : ContainerCell() {
-    override fun cellKey() = "n" + d.id
 }
 
 /** 发行版配色（Alpine 青、Debian 红、Ubuntu 橙），用于列表页图标/进度/强调。 */
