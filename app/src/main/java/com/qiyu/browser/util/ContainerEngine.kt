@@ -1012,16 +1012,21 @@ SSHCFG
         }
 
     /** 导入容器档案（tar.gz）为新实例，挂到「自定义」区，不依赖已下载的 base rootfs。IO 线程。返回新实例键。 */
-    /** 识别容器 rootfs 的发行版：读 /etc/os-release 的 ID，再补 /etc/alpine-release、/etc/debian_version。返回 "alpine"/"debian"/"ubuntu" 或 null。 */
+    /** 识别容器 rootfs 的发行版：逐行读 /etc/os-release 的 `ID=`（排除 ID_LIKE）作为权威；其次 /etc/alpine-release、/etc/debian_version 兜底。返回 "alpine"/"debian"/"ubuntu" 或 null。
+     *  注意：Ubuntu 也有 /etc/debian_version，所以必须让 `ID=` 优先命中，否则会误判成 debian。 */
     fun detectDistroType(dir: File): String? {
         val osr = File(dir, "etc/os-release")
         if (osr.exists()) {
-            val m = Regex("^ID[=\" ]+(?:\")?([a-z0-9]+)", RegexOption.IGNORE_CASE).find(runCatching { osr.readText() }.getOrDefault(""))
-            val idv = m?.groupValues?.getOrNull(1)?.lowercase() ?: ""
-            when (idv) {
-                "ubuntu" -> return "ubuntu"
-                "debian" -> return "debian"
-                "alpine" -> return "alpine"
+            val lines = runCatching { osr.readLines() }.getOrDefault(emptyList())
+            for (raw in lines) {
+                val line = raw.trim()
+                val m = Regex("^ID[=\\s]+\"?([a-z0-9]+)\"?\\s*$", RegexOption.IGNORE_CASE).find(line)
+                if (m == null) continue
+                when (m.groupValues.getOrNull(1)?.lowercase()) {
+                    "ubuntu" -> return "ubuntu"
+                    "debian" -> return "debian"
+                    "alpine" -> return "alpine"
+                }
             }
         }
         if (File(dir, "etc/alpine-release").exists()) return "alpine"
