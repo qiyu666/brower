@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.*
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -130,6 +131,14 @@ fun ContainerScreen(onBack: () -> Unit) {
     }
     fun startImport() { importPicker.launch(arrayOf("application/gzip", "application/x-tar", "application/octet-stream", "*/*")) }
     fun startExport(key: String) { exportKey = key; exportPicker.launch(key + ".tar.gz") }
+
+    // 重命名容器
+    var renameKey by remember { mutableStateOf<String?>(null) }
+    var renameText by remember { mutableStateOf("") }
+    fun openRename(key: String) {
+        renameKey = key
+        renameText = engine.containerName(key)
+    }
     // 进入容器后轮询 pty.hasOutput：首条提示符出来前显示“正在启动”，出来后清除
     LaunchedEffect(active) {
         val p = pty ?: return@LaunchedEffect
@@ -356,6 +365,8 @@ fun ContainerScreen(onBack: () -> Unit) {
                         onEnter = { key -> enterInstance(d, key) },
                         onDelete = { key -> deleteInstance(key) },
                         onExport = { key -> startExport(key) },
+                        nameOf = { key -> engine.containerName(key) },
+                        onRename = { key -> openRename(key) },
                         onCreate = { createFor = d },
                         checkUsable = { engine.isUsable(it) },
                         onRecreate = { key -> recreateOne(key) },
@@ -434,6 +445,29 @@ fun ContainerScreen(onBack: () -> Unit) {
             dismissButton = { TextButton(onClick = { exportCancel = true }) { Text("取消") } }
         )
     }
+    if (renameKey != null) {
+        val key = renameKey!!
+        AlertDialog(
+            onDismissRequest = { renameKey = null },
+            title = { Text("重命名容器") },
+            text = {
+                TextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    label = { Text("名称（留空 = 容器 #N）") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    engine.setContainerName(key, renameText)
+                    renameKey = null
+                    tick++
+                }) { Text("保存") }
+            },
+            dismissButton = { TextButton(onClick = { renameKey = null }) { Text("取消") } }
+        )
+    }
 }
 
 /** 字节/秒 格式化成人类可读（xx KB/s 或 x.x MB/s）。 */
@@ -457,6 +491,8 @@ private fun DistroCard(
     onEnter: (String) -> Unit,
     onDelete: (String) -> Unit,
     onExport: (String) -> Unit,
+    nameOf: (String) -> String,
+    onRename: (String) -> Unit,
     onCreate: () -> Unit,
     checkUsable: (String) -> Boolean,
     onRecreate: (String) -> Unit,
@@ -505,7 +541,7 @@ private fun DistroCard(
                         val usable = checkUsable(key)
                         Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text("容器 #${i + 1}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                                Text(nameOf(key).ifEmpty { "容器 #" + (i + 1) }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
                                 Text(if (i == 0) "基础" else "副本", style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
                             }
@@ -521,6 +557,9 @@ private fun DistroCard(
                             // 基础容器始终提供「重新下载」（强制重拉源 tar、替换 rootfs）；自定义/导入项无 base 源，不显示
                             if (i == 0 && !distro.importOnly) TextButton(onClick = { onRecreate(key) }) { Text("重新下载") }
                             TextButton(onClick = { onExport(key) }) { Text(AppStrings.t("container_export")) }
+                            IconButton(onClick = { onRename(key) }) {
+                                Icon(Icons.Default.Edit, "重命名", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.size(18.dp))
+                            }
                             IconButton(onClick = { onDelete(key) }) {
                                 Icon(Icons.Default.Delete, "删除", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.size(18.dp))
                             }

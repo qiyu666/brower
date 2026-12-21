@@ -18,6 +18,15 @@ class ContainerEngine(context: Context) {
 
     private val app = context.applicationContext
 
+    /** 每实例的自定义显示名（key -> 名；空/未存 → 回退“容器 #N”）。 */
+    private val namePrefs = app.getSharedPreferences("container_names", Context.MODE_PRIVATE)
+    fun containerName(key: String): String = namePrefs.getString("name_$key", "") ?: ""
+    fun setContainerName(key: String, name: String) {
+        val t = name.trim()
+        if (t.isEmpty()) namePrefs.edit().remove("name_$key").apply()   // 清空 → 回退默认“容器 #N”
+        else namePrefs.edit().putString("name_$key", t).apply()
+    }
+
     /** rootfs 托管仓库（需【公开】）；下载依次试多个 gh 代理 + 直连兜底，哪个通用哪个。 */
     private val rawBase = "https://raw.githubusercontent.com/qiyu666/rootfs/main/"
     private val proxyPrefixes = listOf(
