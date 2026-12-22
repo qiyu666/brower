@@ -55,6 +55,9 @@ class ContainerEngine(context: Context) {
 
     private fun rootfsDir(id: String) = File(app.noBackupFilesDir, "container/$id")
 
+    /** 公开：某容器实例的 rootfs 目录（容器内 “/”），供内置文件浏览器浏览。 */
+    fun containerDir(key: String): File = rootfsDir(key)
+
     /** 保留某发行版 rootfs 的 tar.gz（创建多容器时用“重新解包”重建，最可靠）。 */
     fun rootfsTar(id: String) = File(app.noBackupFilesDir, "container/rootfs-$id.tar.gz")
     /** 手动递归删（不用 stdlib deleteRecursively/walkBottomUp，它在含软链/异常目录时会抛 AssertionError）。

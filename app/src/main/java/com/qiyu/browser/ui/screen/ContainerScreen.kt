@@ -22,6 +22,7 @@ import androidx.compose.foundation.border
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -156,6 +157,24 @@ fun ContainerScreen(onBack: () -> Unit) {
         }
     }
 
+    // 内置文件浏览器（容器 rootfs / 设备存储）
+    val deviceStorageRoot = remember { android.os.Environment.getExternalStorageDirectory() }
+    var fileBrowserRoot by remember { mutableStateOf<java.io.File?>(null) }
+    var fileBrowserTitle by remember { mutableStateOf("") }
+    val storagePerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) { fileBrowserRoot = deviceStorageRoot; fileBrowserTitle = "设备文件" }
+        else android.widget.Toast.makeText(context, "未授予存储权限，无法浏览设备文件", android.widget.Toast.LENGTH_LONG).show()
+    }
+    fun openDeviceFiles() {
+        val granted = context.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (granted) { fileBrowserRoot = deviceStorageRoot; fileBrowserTitle = "设备文件" }
+        else storagePerm.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+    }
+    fun openContainerFiles(key: String) {
+        fileBrowserTitle = "容器文件 · " + engine.containerName(key).ifEmpty { key }
+        fileBrowserRoot = engine.containerDir(key)
+    }
+
     // 展平为“每实例一张卡 + 无实例发行版一张下载卡 + 有实例发行版一张新建卡”，再两两成行
     val rows = remember(dlVersion, tick) {
         val cells = buildList {
@@ -270,6 +289,7 @@ fun ContainerScreen(onBack: () -> Unit) {
                     active = active?.second == cell.key,
                     onEnter = { enterInstance(cell.d, cell.key) },
                     onExport = { startExport(cell.key) },
+                    onFiles = { openContainerFiles(cell.key) },
                     onRename = { openRename(cell.key) },
                     onDelete = { deleteInstance(cell.key) },
                     onRecreate = if (cell.d.importOnly) null else ({ recreateOne(cell.key) })
@@ -314,6 +334,9 @@ fun ContainerScreen(onBack: () -> Unit) {
                     prefs.edit().putBoolean("container_onboarded", true).apply()
                     showOnboarding = false
                 })
+            }
+            fileBrowserRoot != null -> {
+                FileBrowserView(fileBrowserRoot!!, fileBrowserTitle) { fileBrowserRoot = null }
             }
             ssh != null -> {
                 val s = ssh!!
@@ -405,6 +428,9 @@ fun ContainerScreen(onBack: () -> Unit) {
                             shape = RoundedCornerShape(10.dp)
                         ) {
                             Text(AppStrings.t("container_create"))
+                        }
+                        OutlinedButton(onClick = { openDeviceFiles() }, shape = RoundedCornerShape(10.dp)) {
+                            Text("设备文件")
                         }
                     }
                 }
@@ -561,6 +587,7 @@ private fun InstanceCard(
     active: Boolean,
     onEnter: () -> Unit,
     onExport: () -> Unit,
+    onFiles: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
     onRecreate: (() -> Unit)?
@@ -587,9 +614,10 @@ private fun InstanceCard(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp), modifier = Modifier.fillMaxWidth()) {
                 Text(if (usable) AppStrings.t("container_enter") else "已损坏，先重建", style = MaterialTheme.typography.bodyMedium)
             }
-            // 次操作：导出 / 重命名 / 删除 / 重建
+            // 次操作：导出 / 文件 / 重命名 / 删除 / 重建
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 TextButton(onClick = onExport) { Text(AppStrings.t("container_export"), style = MaterialTheme.typography.bodySmall) }
+                IconButton(onClick = onFiles) { Icon(Icons.Default.Folder, "文件", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.size(17.dp)) }
                 IconButton(onClick = onRename) { Icon(Icons.Default.Edit, "重命名", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.size(17.dp)) }
                 IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, "删除", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.size(17.dp)) }
                 onRecreate?.let { rb -> TextButton(onClick = rb) { Text("重建", style = MaterialTheme.typography.bodySmall) } }
