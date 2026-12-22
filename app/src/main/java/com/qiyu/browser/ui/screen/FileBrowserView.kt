@@ -40,8 +40,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.rememberCoroutineScope
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -67,9 +67,9 @@ fun FileBrowserView(root: File, title: String, onBack: () -> Unit) {
     var toastMsg by remember { mutableStateOf("") }
     var ver by remember { mutableIntStateOf(0) }
 
-    val entries = remember(cur, ver) {
+    val entries: List<File> = remember(cur, ver) {
         cur.listFiles()?.sortedWith(compareByDescending<File> { it.isDirectory }.thenBy { it.name.lowercase() })
-            ?: emptyArray()
+            ?: emptyList()
     }
 
     fun copyToDownloads(f: File) {
