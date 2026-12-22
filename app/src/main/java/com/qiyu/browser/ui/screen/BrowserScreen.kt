@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.ui.graphics.vector.ImageVector
