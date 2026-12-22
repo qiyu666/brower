@@ -32,11 +32,9 @@ import androidx.lifecycle.LifecycleEventObserver
 
 /** 是否已可浏览 /sdcard：API 30+ 需“访问所有文件”(MANAGE_EXTERNAL_STORAGE)，否则需 WRITE_EXTERNAL_STORAGE。 */
 private fun hasStorageAccess(ctx: Context): Boolean {
-    if (Build.VERSION.SDK_INT >= 30) {
-        if (Environment.isExternalStorageManager()) return true
-    }
-    return ctx.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
-        == android.content.pm.PackageManager.PERMISSION_GRANTED
+    if (Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()) return true
+    return ctx.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
 }
 
 /** 跳系统设置授权页：API 30+ → “访问所有文件”页；老系统 → 应用详情页（手动开存储权限）。 */
