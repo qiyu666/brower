@@ -3,6 +3,7 @@ package com.qiyu.browser.ui.screen
 import android.content.Intent
 import android.os.Environment
 import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -90,7 +91,7 @@ private fun guessMime(name: String): String {
     }
 }
 
-private data class FileDetail(size: Long, mtime: Long, md5: String, sha1: String, sha256: String, crc32: String)
+private data class FileDetail(val size: Long, val mtime: Long, val md5: String, val sha1: String, val sha256: String, val crc32: String)
 
 /** 在 IO 线程算 size/修改时间/md5/sha1/sha256/crc32。 */
 private fun computeDetail(f: File): FileDetail {
@@ -118,6 +119,7 @@ private fun computeDetail(f: File): FileDetail {
  * 内置文件浏览器：浏览目录树 + 点文件用系统打开 + 长按菜单（复制/剪切/重命名/详细内容/删除）+ 粘贴。
  * [root] 为可浏览的最小根（“上级”不会越过它）。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FileBrowserView(root: File, title: String, onBack: () -> Unit) {
     val context = LocalContext.current
@@ -266,8 +268,7 @@ fun FileBrowserView(root: File, title: String, onBack: () -> Unit) {
             title = { Text("重命名") },
             text = {
                 TextField(value = renameText, onValueChange = { renameText = it },
-                    singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    focusRequester = renameFocus,
+                    singleLine = true, modifier = Modifier.fillMaxWidth().focusRequester(renameFocus),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done))
             },
             confirmButton = {
