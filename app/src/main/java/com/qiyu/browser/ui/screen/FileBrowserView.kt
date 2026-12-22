@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ChevronRight
@@ -140,6 +141,11 @@ fun FileBrowserView(root: File, title: String, onBack: () -> Unit) {
     val renameFocus = remember { FocusRequester() }
     var detailTarget by remember { mutableStateOf<File?>(null) }
     var detailInfo by remember { mutableStateOf<FileDetail?>(null) }
+    var newMenu by remember { mutableStateOf(false) }
+    var creating by remember { mutableStateOf(false) }
+    var createKind by remember { mutableStateOf("file") } // "dir" / "file"
+    var createText by remember { mutableStateOf("") }
+    val createFocus = remember { FocusRequester() }
 
     val entries: List<File> = remember(cur, ver) {
         cur.listFiles()?.sortedWith(compareByDescending<File> { it.isDirectory }.thenBy { it.name.lowercase() })
@@ -193,6 +199,7 @@ fun FileBrowserView(root: File, title: String, onBack: () -> Unit) {
                 Text(cur.absolutePath, style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            TextButton(onClick = { newMenu = true }) { Text("新建") }
             if (fileClip != null) TextButton(onClick = { paste() }) { Text("粘贴") }
         }
         HorizontalDivider()
@@ -255,6 +262,35 @@ fun FileBrowserView(root: File, title: String, onBack: () -> Unit) {
                 }
             },
             onDismiss = { menuTarget = null }
+        )
+    }
+
+    // 新建（底部弹层 + 输入框）
+    if (newMenu) {
+        NewSheet(
+            onDir = { newMenu = false; createKind = "dir"; createText = "新建文件夹"; creating = true },
+            onFile = { newMenu = false; createKind = "file"; createText = "新建文件"; creating = true },
+            onDismiss = { newMenu = false }
+        )
+    }
+    if (creating) {
+        val kind = createKind; val baseDir = cur
+        CreateDialog(
+            title = if (kind == "dir") "新建文件夹" else "新建文件",
+            text = createText, onText = { createText = it }, focus = createFocus,
+            onCancel = { creating = false },
+            onConfirm = {
+                val nm = createText.trim(); creating = false
+                if (nm.isNotEmpty()) {
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            val p = File(baseDir, nm)
+                            runCatching { if (kind == "dir") p.mkdirs() else p.createNewFile() }.isSuccess
+                        }
+                        ver++; toastMsg = if (ok) "已创建：$nm" else "创建失败（同名已存在或无权限）"
+                    }
+                }
+            }
         )
     }
 
@@ -385,4 +421,35 @@ private fun DetailRow(label: String, value: String) {
         Spacer(Modifier.size(10.dp))
         Text(value, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NewSheet(onDir: () -> Unit, onFile: () -> Unit, onDismiss: () -> Unit) {
+    val state = rememberModalBottomSheetState()
+    LaunchedEffect(state) { state.expand() }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+            Text("新建", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+            ActionRow("📁", "新建文件夹", null) { onDir() }
+            ActionRow("📄", "新建文件", null) { onFile() }
+        }
+    }
+}
+
+@Composable
+private fun CreateDialog(title: String, text: String, onText: (String) -> Unit, focus: FocusRequester, onCancel: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text(title) },
+        text = {
+            TextField(value = text, onValueChange = onText, singleLine = true,
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done))
+        },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("确定") } },
+        dismissButton = { TextButton(onClick = onCancel) { Text("取消") } }
+    )
+    LaunchedEffect(Unit) { focus.requestFocus() }
 }
