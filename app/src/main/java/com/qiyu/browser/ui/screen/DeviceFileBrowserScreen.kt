@@ -5,13 +5,19 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Environment
 import android.provider.Settings
+import java.io.File
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -25,17 +31,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 
-/** 是否已可浏览 /sdcard：targetSdk=28（旧存储），授予 WRITE_EXTERNAL_STORAGE 即可读写 /sdcard（Android 10/11/13 均适用）。 */
+/** targetSdk=28（旧存储）：授予 WRITE_EXTERNAL_STORAGE 即可读 /sdcard。 */
 private fun hasStorageAccess(ctx: Context): Boolean {
     return ctx.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
         android.content.pm.PackageManager.PERMISSION_GRANTED
 }
 
-/** 跳应用详情页（“权限→存储”所在页）；本应用 targetSdk=28，授“存储”即可浏览 /sdcard，不需“访问所有文件”。 */
+/** 跳应用详情页（“权限→存储”所在页）。 */
 private fun openStorageSettings(ctx: Context) {
     val pkg = ctx.packageName
     val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:$pkg"))
@@ -44,39 +51,102 @@ private fun openStorageSettings(ctx: Context) {
 }
 
 /**
- * 设备文件浏览屏（主菜单「设备文件」入口）。
- * 无权限时显示“去授权”（跳系统设置）；有权限则浏览 /sdcard。从设置页返回时自动刷新权限状态。
+ * 设备文件屏（主菜单「设备文件」入口）：顶部“根选择”两张卡——
+ *  ① 设备存储：/sdcard（需存储权限，未授权则跳应用详情授权）；
+ *  ② 容器文件：app 私有 no_backup/container（无需权限，随时可看各容器实例/下载包）。
+ * 点卡进入对应 FileBrowserView；容器目录取 noBackupFilesDir/container。
  */
 @Composable
 fun DeviceFileBrowserScreen(onBack: () -> Unit) {
     val context = LocalContext.current
-    var hasAccess by remember { mutableStateOf(hasStorageAccess(context)) }
+    var hasStorage by remember { mutableStateOf(hasStorageAccess(context)) }
+    var root by remember { mutableStateOf(0) } // 0=选择器 1=设备存储 2=容器文件
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
         val obs = LifecycleEventObserver { _, ev ->
-            if (ev == Lifecycle.Event.ON_RESUME) hasAccess = hasStorageAccess(context)
+            if (ev == Lifecycle.Event.ON_RESUME) hasStorage = hasStorageAccess(context)
         }
         lifecycle.addObserver(obs)
         onDispose { lifecycle.removeObserver(obs) }
     }
 
-    if (hasAccess) {
-        FileBrowserView(Environment.getExternalStorageDirectory(), "设备文件", onBack = onBack)
-    } else {
-        Column(
-            Modifier.fillMaxSize().padding(24.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text("需要存储权限才能浏览设备文件", style = MaterialTheme.typography.bodyLarge)
-            Text(
-                "点「去授权」到应用详情页开“存储”权限，返回后自动识别",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-            )
-            Spacer(Modifier.height(20.dp))
-            Button(onClick = { openStorageSettings(context) }) { Text("去授权") }
+    val sdcardDir = Environment.getExternalStorageDirectory()
+    val containerDir = context.noBackupFilesDir?.let { File(it, "container") }
+
+    when (root) {
+        1 -> FileBrowserView(sdcardDir, "设备文件 · 设备存储", onBack = { root = 0 })
+        2 -> if (containerDir != null && containerDir.exists()) {
+            FileBrowserView(containerDir, "设备文件 · 容器文件", onBack = { root = 0 })
+        } else {
+            RootChooser(hasStorage, containerExists = false, onStorage = { if (hasStorage) root = 1 else openStorageSettings(context) }, onContainer = { }, onBack = onBack)
+        }
+        else -> RootChooser(
+            hasStorage = hasStorage,
+            containerExists = containerDir != null && containerDir.exists(),
+            onStorage = { if (hasStorage) root = 1 else openStorageSettings(context) },
+            onContainer = { root = 2 },
+            onBack = onBack
+        )
+    }
+}
+
+/** 根选择器：设备存储 + 容器文件两张卡。 */
+@Composable
+private fun RootChooser(
+    hasStorage: Boolean,
+    containerExists: Boolean,
+    onStorage: () -> Unit,
+    onContainer: () -> Unit,
+    onBack: () -> Unit
+) {
+    Column(
+        Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("返回") }
+            Spacer(Modifier.weight(1f))
+            Text("设备文件", style = MaterialTheme.typography.titleMedium)
+        }
+        RootCard(
+            icon = "📄", title = "设备存储",
+            subtitle = "/sdcard（下载、导出等）",
+            badge = if (hasStorage) null else "需授权",
+            onClick = onStorage
+        )
+        RootCard(
+            icon = "📦", title = "容器文件",
+            subtitle = if (containerExists) "app 私有容器目录（各实例/下载包）" else "暂无容器目录（先到容器页下载）",
+            badge = null,
+            enabled = containerExists,
+            onClick = onContainer
+        )
+        Text("说明：容器文件在 app 私有目录，无需存储权限即可浏览；设备存储需授权。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+    }
+}
+
+@Composable
+private fun RootCard(icon: String, title: String, subtitle: String, badge: String?, enabled: Boolean = true, onClick: () -> Unit) {
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        modifier = Modifier.fillMaxWidth().then(
+            if (enabled) Modifier.clickable(onClick = onClick) else Modifier
+        )
+    ) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(icon, style = MaterialTheme.typography.headlineMedium)
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Row {
+                    Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                    if (badge != null) {
+                        Text("  $badge", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f))
+            }
+            if (enabled) Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
         }
     }
 }
