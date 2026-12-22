@@ -20,6 +20,7 @@ object Destinations {
     const val PASSWORDS = "passwords"
     const val AI_CHAT = "ai_chat"
     const val CONTAINER = "container"
+    const val DEVICE_FILES = "device_files"
     const val USAGE_STATS = "usage_stats"
     const val AI_PROVIDERS = "ai_providers"
 }
@@ -66,7 +67,8 @@ fun BrowserNavHost(
                     PendingSummarize.fire = true
                     navController.navigate(Destinations.AI_CHAT)
                 },
-                onNavigateToContainer = { navController.navigate(Destinations.CONTAINER) }
+                onNavigateToContainer = { navController.navigate(Destinations.CONTAINER) },
+                onNavigateToDeviceFiles = { navController.navigate(Destinations.DEVICE_FILES) }
             )
         }
         composable(Destinations.BOOKMARKS) {
@@ -142,6 +144,11 @@ fun BrowserNavHost(
         }
         composable(Destinations.CONTAINER) {
             ContainerScreen(
+                onBack = { navController.popBackStack() }
+            )
+        }
+        composable(Destinations.DEVICE_FILES) {
+            DeviceFileBrowserScreen(
                 onBack = { navController.popBackStack() }
             )
         }

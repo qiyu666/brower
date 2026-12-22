@@ -157,19 +157,9 @@ fun ContainerScreen(onBack: () -> Unit) {
         }
     }
 
-    // 内置文件浏览器（容器 rootfs / 设备存储）
-    val deviceStorageRoot = remember { android.os.Environment.getExternalStorageDirectory() }
+    // 容器文件浏览器（浏览某容器 rootfs；设备文件已移到主菜单“设备文件”）
     var fileBrowserRoot by remember { mutableStateOf<java.io.File?>(null) }
     var fileBrowserTitle by remember { mutableStateOf("") }
-    val storagePerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) { fileBrowserRoot = deviceStorageRoot; fileBrowserTitle = "设备文件" }
-        else android.widget.Toast.makeText(context, "未授予存储权限，无法浏览设备文件", android.widget.Toast.LENGTH_LONG).show()
-    }
-    fun openDeviceFiles() {
-        val granted = context.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (granted) { fileBrowserRoot = deviceStorageRoot; fileBrowserTitle = "设备文件" }
-        else storagePerm.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
-    }
     fun openContainerFiles(key: String) {
         fileBrowserTitle = "容器文件 · " + engine.containerName(key).ifEmpty { key }
         fileBrowserRoot = engine.containerDir(key)
@@ -428,9 +418,6 @@ fun ContainerScreen(onBack: () -> Unit) {
                             shape = RoundedCornerShape(10.dp)
                         ) {
                             Text(AppStrings.t("container_create"))
-                        }
-                        OutlinedButton(onClick = { openDeviceFiles() }, shape = RoundedCornerShape(10.dp)) {
-                            Text("设备文件")
                         }
                     }
                 }

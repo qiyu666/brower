@@ -87,6 +87,7 @@ fun BrowserScreen(
     onDev: () -> Unit,
     onNavigateToAiChat: () -> Unit,
     onNavigateToContainer: () -> Unit,
+    onNavigateToDeviceFiles: () -> Unit,
     onSummarize: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -555,6 +556,10 @@ fun BrowserScreen(
                     onContainer = {
                         onNavigateToContainer()
                         showMenu = false
+                    },
+                    onFiles = {
+                        onNavigateToDeviceFiles()
+                        showMenu = false
                     }
                 )
             }
@@ -709,7 +714,8 @@ private fun OverflowMenuSheet(
     onMenuOrderChanged: (List<String>) -> Unit,
     onMenuOrderReset: () -> Unit,
     onAiChat: () -> Unit,
-    onContainer: () -> Unit
+    onContainer: () -> Unit,
+    onFiles: () -> Unit
 ) {
     val accentKeys = setOf("ai_chat", "bookmarks", "downloads", "share")
     val defs = listOf(
@@ -721,6 +727,7 @@ private fun OverflowMenuSheet(
         MenuDef("history", Icons.Filled.History, "history", onHistory),
         MenuDef("dev_tools", Icons.Filled.Code, "dev_tools", onDev),
         MenuDef("container", Icons.Filled.Memory, "container", onContainer),
+        MenuDef("files", Icons.Filled.Folder, "device_files", onFiles),
         MenuDef("desktop_mode", Icons.Filled.Computer, "desktop_mode", onDesktopMode),
         MenuDef("traffic", Icons.Filled.DataUsage, "traffic", onTraffic),
         MenuDef("scan_qr", Icons.Filled.QrCode, "scan_qr", onScanQr),
