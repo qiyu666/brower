@@ -3,7 +3,6 @@ package com.qiyu.browser.ui.screen
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Environment
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
@@ -30,21 +29,16 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 
-/** 是否已可浏览 /sdcard：API 30+ 需“访问所有文件”(MANAGE_EXTERNAL_STORAGE)，否则需 WRITE_EXTERNAL_STORAGE。 */
+/** 是否已可浏览 /sdcard：targetSdk=28（旧存储），授予 WRITE_EXTERNAL_STORAGE 即可读写 /sdcard（Android 10/11/13 均适用）。 */
 private fun hasStorageAccess(ctx: Context): Boolean {
-    if (Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()) return true
     return ctx.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
         android.content.pm.PackageManager.PERMISSION_GRANTED
 }
 
-/** 跳系统设置授权页：API 30+ → “访问所有文件”页；老系统 → 应用详情页（手动开存储权限）。 */
+/** 跳应用详情页（“权限→存储”所在页）；本应用 targetSdk=28，授“存储”即可浏览 /sdcard，不需“访问所有文件”。 */
 private fun openStorageSettings(ctx: Context) {
     val pkg = ctx.packageName
-    val intent = if (Build.VERSION.SDK_INT >= 30) {
-        Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).setData(Uri.parse("package:$pkg"))
-    } else {
-        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:$pkg"))
-    }
+    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:$pkg"))
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { ctx.startActivity(intent) }
 }
@@ -76,7 +70,7 @@ fun DeviceFileBrowserScreen(onBack: () -> Unit) {
         ) {
             Text("需要存储权限才能浏览设备文件", style = MaterialTheme.typography.bodyLarge)
             Text(
-                "点「去授权」到系统设置开启权限（Android 11+ 为“允许访问所有文件”），返回后自动识别",
+                "点「去授权」到应用详情页开“存储”权限，返回后自动识别",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
             )
