@@ -35,6 +35,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -232,31 +236,25 @@ fun FileBrowserView(root: File, title: String, onBack: () -> Unit) {
         }
     }
 
-    // 长按菜单
+    // 长按菜单（底部弹层）
     val mf = menuTarget
     if (mf != null) {
-        AlertDialog(
-            onDismissRequest = { menuTarget = null },
-            title = { Text(mf.name) },
-            text = { Text(if (mf.isDirectory) "目录" else humanBytes(mf.length()), style = MaterialTheme.typography.bodySmall) },
-            confirmButton = {
-                Column {
-                    TextButton(onClick = { fileClip = (mf to false); menuTarget = null }) { Text("复制") }
-                    TextButton(onClick = { fileClip = (mf to true); menuTarget = null }) { Text("剪切") }
-                    TextButton(onClick = { renameTarget = mf; renameText = mf.name; menuTarget = null }) { Text("重命名") }
-                    TextButton(onClick = { detailTarget = mf; detailInfo = null; menuTarget = null }) { Text("详细内容") }
-                    TextButton(onClick = {
-                        menuTarget = null
-                        scope.launch {
-                            val ok = withContext(Dispatchers.IO) {
-                                if (mf.isDirectory) runCatching { mf.deleteRecursively() }.isSuccess else mf.delete()
-                            }
-                            ver++; toastMsg = if (ok) "已删除" else "删除失败（可能被占用或未删净）"
-                        }
-                    }) { Text("删除", color = MaterialTheme.colorScheme.error) }
-                    TextButton(onClick = { menuTarget = null }) { Text("取消") }
+        MenuSheet(
+            name = mf.name, isDir = mf.isDirectory,
+            onCopy = { fileClip = (mf to false); menuTarget = null },
+            onCut = { fileClip = (mf to true); menuTarget = null },
+            onRename = { renameTarget = mf; renameText = mf.name; menuTarget = null },
+            onDetail = { detailTarget = mf; detailInfo = null; menuTarget = null },
+            onDelete = {
+                menuTarget = null
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) {
+                        if (mf.isDirectory) runCatching { mf.deleteRecursively() }.isSuccess else mf.delete()
+                    }
+                    ver++; toastMsg = if (ok) "已删除" else "删除失败（可能被占用或未删净）"
                 }
-            }
+            },
+            onDismiss = { menuTarget = null }
         )
     }
 
@@ -288,34 +286,13 @@ fun FileBrowserView(root: File, title: String, onBack: () -> Unit) {
         LaunchedEffect(Unit) { renameFocus.requestFocus() }
     }
 
-    // 详细内容（在 IO 线程算哈希）
+    // 详细内容（底部弹层；目录显示 修改时间+子项，文件在 IO 线程算哈希）
     val df = detailTarget
     if (df != null) {
         if (df.isFile) LaunchedEffect(df) {
             detailInfo = withContext(Dispatchers.IO) { runCatching { computeDetail(df) }.getOrNull() }
         }
-        AlertDialog(
-            onDismissRequest = { detailTarget = null },
-            title = { Text("详细内容 · ${df.name}") },
-            text = {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val d = detailInfo
-                    if (df.isDirectory) {
-                        Text("目录（" + (d?.let { it.size.toString() } ?: "") + "）", style = MaterialTheme.typography.bodyMedium)
-                    } else if (d == null) {
-                        Text("计算中…", style = MaterialTheme.typography.bodyMedium)
-                    } else {
-                        Text("大小：${humanBytes(d.size)}", style = MaterialTheme.typography.bodyMedium)
-                        Text("修改时间：" + SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(d.mtime)), style = MaterialTheme.typography.bodyMedium)
-                        HashLine("MD5", d.md5)
-                        HashLine("SHA-1", d.sha1)
-                        HashLine("SHA-256", d.sha256)
-                        HashLine("CRC-32", d.crc32)
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { detailTarget = null }) { Text("关闭") } }
-        )
+        DetailSheet(df, df.isDirectory, detailInfo, onDismiss = { detailTarget = null })
     }
 
     if (toastMsg.isNotEmpty()) {
@@ -331,5 +308,81 @@ private fun HashLine(label: String, value: String) {
     Column(Modifier.fillMaxWidth()) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
         Text(value, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+private fun fmtDate(millis: Long): String =
+    SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(millis))
+
+/** 底部弹层操作行（图标 + 标签）。 */
+@Composable
+private fun ActionRow(icon: String, label: String, tint: Color?, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(icon, style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.size(14.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = tint ?: MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MenuSheet(name: String, isDir: Boolean, onCopy: () -> Unit, onCut: () -> Unit, onRename: () -> Unit, onDetail: () -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit) {
+    val state = rememberModalBottomSheetState()
+    LaunchedEffect(state) { state.expand() }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+            Text(if (isDir) "目录" else "文件", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+            Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(4.dp))
+            ActionRow("📋", "复制", null) { onCopy() }
+            ActionRow("✂️", "剪切", null) { onCut() }
+            ActionRow("✏️", "重命名", null) { onRename() }
+            ActionRow("ℹ️", "详细内容", null) { onDetail() }
+            ActionRow("🗑️", "删除", MaterialTheme.colorScheme.error) { onDelete() }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DetailSheet(file: File, isDir: Boolean, detail: FileDetail?, onDismiss: () -> Unit) {
+    val state = rememberModalBottomSheetState()
+    LaunchedEffect(state) { state.expand() }
+    val childCount = remember(file) { if (isDir) runCatching { file.listFiles()?.size ?: 0 }.getOrDefault(0) else 0 }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("详细内容", style = MaterialTheme.typography.titleMedium)
+            Text(file.name, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(4.dp))
+            if (isDir) {
+                DetailRow("类型", "目录")
+                DetailRow("修改时间", fmtDate(file.lastModified()))
+                DetailRow("子项", "$childCount 项")
+            } else {
+                val d = detail
+                if (d == null) {
+                    Text("计算中…", style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    DetailRow("大小", humanBytes(d.size))
+                    DetailRow("修改时间", fmtDate(d.mtime))
+                    HashLine("MD5", d.md5)
+                    HashLine("SHA-1", d.sha1)
+                    HashLine("SHA-256", d.sha256)
+                    HashLine("CRC-32", d.crc32)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+        Spacer(Modifier.size(10.dp))
+        Text(value, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
     }
 }
