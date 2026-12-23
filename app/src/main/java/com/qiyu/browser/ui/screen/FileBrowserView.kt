@@ -250,7 +250,7 @@ fun FileBrowserView(root: File, title: String, onBack: () -> Unit) {
             name = mf.name, isDir = mf.isDirectory,
             onCopy = { fileClip = (mf to false); menuTarget = null },
             onCut = { fileClip = (mf to true); menuTarget = null },
-            onRename = { renameTarget = mf; renameText = mf.name; menuTarget = null },
+            onRename = { renameTarget = mf; renameText = ""; menuTarget = null },
             onDetail = { detailTarget = mf; detailInfo = null; menuTarget = null },
             onDelete = {
                 menuTarget = null
@@ -268,8 +268,8 @@ fun FileBrowserView(root: File, title: String, onBack: () -> Unit) {
     // 新建（底部弹层 + 输入框）
     if (newMenu) {
         NewSheet(
-            onDir = { newMenu = false; createKind = "dir"; createText = "新建文件夹"; creating = true },
-            onFile = { newMenu = false; createKind = "file"; createText = "新建文件"; creating = true },
+            onDir = { newMenu = false; createKind = "dir"; createText = ""; creating = true },
+            onFile = { newMenu = false; createKind = "file"; createText = ""; creating = true },
             onDismiss = { newMenu = false }
         )
     }
@@ -277,6 +277,7 @@ fun FileBrowserView(root: File, title: String, onBack: () -> Unit) {
         val kind = createKind; val baseDir = cur
         CreateDialog(
             title = if (kind == "dir") "新建文件夹" else "新建文件",
+            hint = if (kind == "dir") "新建文件夹" else "新建文件",
             text = createText, onText = { createText = it }, focus = createFocus,
             onCancel = { creating = false },
             onConfirm = {
@@ -302,6 +303,7 @@ fun FileBrowserView(root: File, title: String, onBack: () -> Unit) {
             title = { Text("重命名") },
             text = {
                 TextField(value = renameText, onValueChange = { renameText = it },
+                    placeholder = { Text(rf.name, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)) },
                     singleLine = true, modifier = Modifier.fillMaxWidth().focusRequester(renameFocus),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done))
             },
@@ -439,12 +441,13 @@ private fun NewSheet(onDir: () -> Unit, onFile: () -> Unit, onDismiss: () -> Uni
 }
 
 @Composable
-private fun CreateDialog(title: String, text: String, onText: (String) -> Unit, focus: FocusRequester, onCancel: () -> Unit, onConfirm: () -> Unit) {
+private fun CreateDialog(title: String, hint: String, text: String, onText: (String) -> Unit, focus: FocusRequester, onCancel: () -> Unit, onConfirm: () -> Unit) {
     AlertDialog(
         onDismissRequest = onCancel,
         title = { Text(title) },
         text = {
             TextField(value = text, onValueChange = onText, singleLine = true,
+                placeholder = { Text(hint, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)) },
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done))
         },
