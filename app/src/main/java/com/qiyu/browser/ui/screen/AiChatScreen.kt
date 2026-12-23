@@ -983,7 +983,7 @@ private fun SourceRow(s: Src, onFeed: ((String) -> Unit)?, fetcher: ((String, (L
     var open by remember { mutableStateOf(false) }
     var text by remember { mutableStateOf("") }
     var fetched by remember { mutableStateOf(false) }
-    val label = if (s.title.isNotBlank()) s.title else s.url.substringBefore("/").substringAfterLast('.')
+    val label = if (s.title.isNotBlank()) s.title else s.url
     Row(
         Modifier.fillMaxWidth()
             .clickable {

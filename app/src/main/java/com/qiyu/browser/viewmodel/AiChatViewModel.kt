@@ -431,7 +431,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         val seen = HashSet<String>()
         for ((ix, h) in hits.withIndex()) if (seen.add(h.url))
             parts.add(JSONObject().put("i", "S${ix + 1}").put("kind", "search").put("url", h.url).put("title", h.title).toString())
-        for ((ix, u) in readUrls.withIndex()) if (seen.add(u))
+        for ((ix, u) in readUrls.withIndex()) if (seen.add(u) && u.contains("://"))
             parts.add(JSONObject().put("i", "P${ix + 1}").put("kind", "page").put("url", u).put("title", "").toString())
         return if (parts.isEmpty()) null else "[" + parts.joinToString(",") + "]"
     }
