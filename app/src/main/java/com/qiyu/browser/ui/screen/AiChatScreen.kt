@@ -52,7 +52,6 @@ import java.io.ByteArrayOutputStream
 import com.qiyu.browser.model.Conversation
 import com.qiyu.browser.model.ModelProvider
 import com.qiyu.browser.ui.component.MarkdownText
-import com.qiyu.browser.util.WebSearcher
 import android.content.Intent
 import org.json.JSONArray
 import org.json.JSONObject
@@ -103,7 +102,6 @@ fun AiChatScreen(
     }
     val listState = rememberLazyListState()
     val context = LocalContext.current
-    val wsearcher = remember { WebSearcher(context) }
     var pendingImage by remember { mutableStateOf<String?>(null) }
     var viewImage by remember { mutableStateOf<String?>(null) }
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -197,7 +195,7 @@ fun AiChatScreen(
                                             m.content, m.reasoning, pageCites(m.content, prevCtx?.content),
                                             m.sources,
                                             onFeed = { url -> vm.feedSource(url) },
-                                            fetcher = { url, cb -> scope.launch { cb(wsearcher.readPagesSuspend(listOf(url), 6)) } }
+                                            fetcher = { url, cb -> vm.fetchSourceText(url) { cb(it) } }
                                         )
                                     }
                                 } else {

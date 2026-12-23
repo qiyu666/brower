@@ -10,6 +10,7 @@ import com.qiyu.browser.model.ModelProvider
 import com.qiyu.browser.util.AiClient
 import com.qiyu.browser.util.AppStrings
 import com.qiyu.browser.util.WebSearcher
+import com.qiyu.browser.util.JsPageReader
 import org.json.JSONObject
 import com.qiyu.browser.data.local.UsageStats
 import kotlinx.coroutines.CancellationException
@@ -247,7 +248,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         if (url.isBlank() || _streaming.value || _searching.value || !isConfigured()) return
         _error.value = null
         scope.launch {
-            val paras = runCatching { searcher.readPagesSuspend(listOf(url), 8) }.getOrDefault(emptyList())
+            val paras = runCatching { readUrlParas(url, 8) }.getOrDefault(emptyList())
             val text = paras.joinToString("\n")
             val prompt = if (text.isEmpty())
                 "（来源 $url 未能获取到正文）请基于你已有的知识说明这个来源，或换个角度回答。"
@@ -258,6 +259,24 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
 
     /** 联网搜索后回答：先后台搜索（用户配置的引擎），把结果喂给模型。 */
     private val searcher = WebSearcher(getApplication())
+    private val jsReader = JsPageReader(getApplication())
+
+    /** 抓一个 URL 的正文：优先 WebView 渲染（JS/SPA 也能拿到），失败回退纯 HTTP。 */
+    suspend fun readUrlParas(url: String, cap: Int = 6): List<String> {
+        val (t, x) = runCatching { jsReader.fetch(url) }.getOrDefault("" to "")
+        if (x.isNotBlank() && x.length >= 20) {
+            val out = ArrayList<String>()
+            if (t.isNotBlank()) out.add(t)
+            out.add(x.substring(0, 6000))
+            return out
+        }
+        return runCatching { searcher.readPagesSuspend(listOf(url), cap) }.getOrDefault(emptyList())
+    }
+
+    /** 供 UI 二次抓取/交给AI：返回该来源的正文段落（主线程回调）。 */
+    fun fetchSourceText(url: String, cb: (List<String>) -> Unit) {
+        scope.launch { cb(readUrlParas(url, 8)) }
+    }
 
     /** 联网（agent）：模型自己决定调哪个工具、调几次（web_search / web_read），资料足够后作答；短消息或非搜索模式走普通问答。 */
     fun smartSend(question: String, image: String? = null) {
@@ -288,8 +307,12 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 val baseHits = runCatching { searcher.searchSuspend(searchTerm, settings.config.value.searchEngine, 6) }.getOrDefault(emptyList())
                 thinking.append("🔍 搜索: 「$searchTerm」→ ${if (baseHits.isEmpty()) "无结果（诊断: ${searcher.lastDebug}）" else "${baseHits.size} 条结果"}\n")
                 val targetFetch = userTargets.map { if (it.startsWith("http")) it else "https://$it" }
-                val readUrls = (targetFetch + baseHits.take(2).map { it.url }).distinct().take(5)
-                val baseParas = if (readUrls.isNotEmpty()) runCatching { searcher.readPagesSuspend(readUrls, 4) }.getOrDefault(emptyList()) else emptyList()
+                val hitUrls = baseHits.take(2).map { it.url }.filter { h -> targetFetch.none { t -> h.startsWith(t) || t.startsWith(h) } }.distinct()
+                val readUrls = (targetFetch + hitUrls).distinct().take(6)
+                // 用户指定网址走 WebView 渲染(JS/SPA 也能拿到正文)，搜索结果走纯 HTTP
+                val targetParas = targetFetch.flatMap { runCatching { readUrlParas(it, 6) }.getOrDefault(emptyList()) }
+                val hitParas = if (hitUrls.isNotEmpty()) runCatching { searcher.readPagesSuspend(hitUrls, 4) }.getOrDefault(emptyList()) else emptyList()
+                val baseParas = targetParas + hitParas
                 if (readUrls.isNotEmpty()) {
                     thinking.append("📄 读取: ${readUrls.joinToString("、")}\n")
                     if (baseParas.isEmpty()) thinking.append("（未能获取到上述网址/域名的正文，可能站点未上线、被反爬或需登录）\n")
