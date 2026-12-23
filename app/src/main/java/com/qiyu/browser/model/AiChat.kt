@@ -5,5 +5,6 @@ data class ChatMessage(
     val role: String,
     val content: String,
     val image: String? = null,
-    val reasoning: String? = null
+    val reasoning: String? = null,
+    val sources: String? = null
 )

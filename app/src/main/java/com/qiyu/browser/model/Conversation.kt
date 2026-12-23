@@ -20,5 +20,6 @@ data class AiMessage(
     val content: String,
     val image: String? = null,
     val reasoning: String? = null,
+    val sources: String? = null,   // JSON 数组：[{i,kind,url,title}]，本次联网用到的来源
     val createdAt: Long = System.currentTimeMillis()
 )

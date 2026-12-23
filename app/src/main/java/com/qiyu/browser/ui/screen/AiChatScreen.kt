@@ -52,6 +52,11 @@ import java.io.ByteArrayOutputStream
 import com.qiyu.browser.model.Conversation
 import com.qiyu.browser.model.ModelProvider
 import com.qiyu.browser.ui.component.MarkdownText
+import com.qiyu.browser.util.WebSearcher
+import android.content.Intent
+import android.net.Uri
+import org.json.JSONArray
+import org.json.JSONObject
 import com.qiyu.browser.util.AppStrings
 import com.qiyu.browser.util.PendingSummarize
 import com.qiyu.browser.util.PageContext
@@ -99,6 +104,7 @@ fun AiChatScreen(
     }
     val listState = rememberLazyListState()
     val context = LocalContext.current
+    val wsearcher = remember { WebSearcher(context) }
     var pendingImage by remember { mutableStateOf<String?>(null) }
     var viewImage by remember { mutableStateOf<String?>(null) }
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -188,7 +194,12 @@ fun AiChatScreen(
                                     } else {
                                         val prevCtx = messages.subList(0, i).asReversed()
                                             .firstOrNull { it.role == "user" && it.content.startsWith(PAGE_CTX_MARK) }
-                                        AssistantBubble(m.content, m.reasoning, pageCites(m.content, prevCtx?.content))
+                                        AssistantBubble(
+                                            m.content, m.reasoning, pageCites(m.content, prevCtx?.content),
+                                            m.sources,
+                                            onFeed = { url -> vm.feedSource(url) },
+                                            fetcher = { url, cb -> scope.launch { cb(wsearcher.readPagesSuspend(listOf(url), 6)) } }
+                                        )
                                     }
                                 } else {
                                     StreamingBubble(streamingText, streamingReasoning)
@@ -567,7 +578,7 @@ private fun ThinkingBlock(reasoning: String, defaultExpanded: Boolean = false) {
 }
 
 @Composable
-private fun AssistantBubble(content: String, reasoning: String? = null, cites: List<Pair<Int, String>> = emptyList()) {
+private fun AssistantBubble(content: String, reasoning: String? = null, cites: List<Pair<Int, String>> = emptyList(), sources: String? = null, onFeed: ((String) -> Unit)? = null, fetcher: ((String, (List<String>) -> Unit) -> Unit)? = null) {
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalAlignment = Alignment.Start) {
         if (!reasoning.isNullOrBlank()) {
             // agent 联网工具步骤（🔍搜索/📄读取）默认展开，免得看不到“思考过程”
@@ -582,6 +593,7 @@ private fun AssistantBubble(content: String, reasoning: String? = null, cites: L
         ) {
             if (content.isNotBlank()) MarkdownText(content)
         }
+        SourceBlock(parseSources(sources), onFeed, fetcher)
         if (cites.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
             Column(Modifier.fillMaxWidth()
@@ -930,6 +942,77 @@ private fun SearchUserBubble(content: String) {
                         maxLines = 2, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 2.dp))
                 }
+            }
+        }
+    }
+}
+
+/** 一条联网来源。 */
+private data class Src(val label: String, val url: String, val title: String)
+
+/** 把 AiMessage.sources(JSON 数组 [{i,kind,url,title}]) 解析成列表。 */
+private fun parseSources(json: String?): List<Src> {
+    if (json.isNullOrBlank()) return emptyList()
+    return try {
+        val arr = JSONArray(json)
+        (0 until arr.length()).map {
+            val o = arr.getJSONObject(it)
+            Src(o.optString("i"), o.optString("url"), o.optString("title"))
+        }.filter { it.url.isNotBlank() }
+    } catch (e: Exception) { emptyList() }
+}
+
+/** 来源块：可点引用 + 二次抓取（抓取该来源正文展开）+ 交给 AI + 打开。 */
+@Composable
+private fun SourceBlock(srcs: List<Src>, onFeed: ((String) -> Unit)?, fetcher: ((String, (List<String>) -> Unit) -> Unit)?) {
+    if (srcs.isEmpty()) return
+    val context = LocalContext.current
+    Spacer(Modifier.height(8.dp))
+    Text("📚 来源（" + srcs.size + "）", style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.primary)
+    Column {
+        srcs.forEach { s ->
+            SourceRow(s, onFeed, fetcher) { url ->
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SourceRow(s: Src, onFeed: ((String) -> Unit)?, fetcher: ((String, (List<String>) -> Unit) -> Unit)?, onOpen: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    var text by remember { mutableStateOf("") }
+    var fetched by remember { mutableStateOf(false) }
+    val label = if (s.title.isNotBlank()) s.title else s.url.substringBefore("/").substringAfterLast('.')
+    Row(
+        Modifier.fillMaxWidth()
+            .clickable {
+                open = !open
+                if (open && !fetched) {
+                    fetched = true
+                    fetcher?.invoke(s.url) { text = it.joinToString("\n") }
+                }
+            }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("[${s.label}] ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        Text(label, style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f))
+        if (open) Icon(Icons.Default.ExpandMore, "", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+    }
+    if (open) {
+        Column(Modifier.padding(start = 8.dp, top = 4.dp)) {
+            if (text.isEmpty()) Text(if (fetched) "（该来源未能抓取到正文，可能被反爬/需登录）" else "抓取中…",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+            else Text(text, style = MaterialTheme.typography.bodySmall, maxLines = 10, overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f))
+            Spacer(Modifier.height(4.dp))
+            Row {
+                TextButton(onClick = { onFeed?.invoke(s.url) }) { Text("🔁 交给 AI 分析") }
+                TextButton(onClick = { onOpen(s.url) }) { Text("🔗 打开") }
             }
         }
     }

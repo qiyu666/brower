@@ -11,6 +11,7 @@ import com.qiyu.browser.util.AiClient
 import com.qiyu.browser.util.AppStrings
 import com.qiyu.browser.util.WebSearcher
 import org.json.JSONObject
+import org.json.JSONArray
 import com.qiyu.browser.data.local.UsageStats
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -77,7 +78,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         scope.launch {
             _currentId.flatMapLatest { cid ->
                 val base: Flow<List<AiMessage>> = if (cid == null) emptyFlow() else conv.observeMessages(cid)
-                base.map { list -> list.map { ChatMessage(it.role, it.content, it.image, it.reasoning) } }
+                base.map { list -> list.map { ChatMessage(it.role, it.content, it.image, it.reasoning, it.sources) } }
             }.collect { _messages.value = it }
         }
         scope.launch {
@@ -242,6 +243,20 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** 把已抓取的某来源正文交给 AI 继续分析（二次抓取 → 交给模型）。 */
+    fun feedSource(url: String) {
+        if (url.isBlank() || _streaming.value || _searching.value || !isConfigured()) return
+        _error.value = null
+        scope.launch {
+            val paras = runCatching { searcher.readPagesSuspend(listOf(url), 8) }.getOrDefault(emptyList())
+            val text = paras.joinToString("\n")
+            val prompt = if (text.isEmpty())
+                "（来源 $url 未能获取到正文）请基于你已有的知识说明这个来源，或换个角度回答。"
+            else "以下是来源 $url 的正文，请基于它继续分析/回答：\n$text"
+            send(prompt)
+        }
+    }
+
     /** 联网搜索后回答：先后台搜索（用户配置的引擎），把结果喂给模型。 */
     private val searcher = WebSearcher(getApplication())
 
@@ -283,6 +298,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                     msgs.add(ChatMessage("user", "自动联网结果（可继续用 [TOOL] 深挖，或基于此直接作答；网站正文为空就说明未能访问到）：\n$note" + agentMaterial(q, baseHits, baseParas)))
                 }
                 val gathered = agentMaterial(q, baseHits, baseParas)
+                val sourcesJson = buildSourcesJson(baseHits, readUrls)
                 var answered = false
                 for (round in 1..AGENT_MAX_ROUNDS) {
                     val resp = runCatching { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model, msgs) }.getOrDefault("")
@@ -309,13 +325,13 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                     full = "（AI 未能生成回答，以下是本次联网获取到的资料）\n" + gathered
                 }
                 _streamingText.value = full
-                conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = full, reasoning = reasoning))
+                conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = full, reasoning = reasoning, sources = sourcesJson))
             } catch (e: CancellationException) {
                 val r = thinking.toString().ifEmpty { null }
-                if (full.isNotEmpty() || r != null) conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = full, reasoning = r))
+                if (full.isNotEmpty() || r != null) conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = full, reasoning = r, sources = sourcesJson))
             } catch (e: Exception) {
                 val r = thinking.toString().ifEmpty { null }
-                if (full.isNotEmpty() || r != null) conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = full, reasoning = r))
+                if (full.isNotEmpty() || r != null) conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = full, reasoning = r, sources = sourcesJson))
                 _error.value = e.message ?: AppStrings.t("ai_error")
             } finally {
                 _streaming.value = false
@@ -409,7 +425,21 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** 把自动联网的搜索结果 + 网页正文拼成喂给模型的素材。 */
+    /** 上下文预算：喂给模型的联网素材总字符上限（防止超窗/费 token）。 */
+    private const val CONTEXT_BUDGET = 16000
+
+    /** 把本次联网用到的来源（搜索结果 + 读过的网页）编成 JSON，存到助手消息 sources。 */
+    private fun buildSourcesJson(hits: List<WebSearcher.Hit>, readUrls: List<String>): String? {
+        val refs = ArrayList<org.json.JSONObject>()
+        val seen = HashSet<String>()
+        for ((ix, h) in hits.withIndex()) if (seen.add(h.url))
+            refs.add(org.json.JSONObject().put("i", "S${ix + 1}").put("kind", "search").put("url", h.url).put("title", h.title))
+        for ((ix, u) in readUrls.withIndex()) if (seen.add(u))
+            refs.add(org.json.JSONObject().put("i", "P${ix + 1}").put("kind", "page").put("url", u).put("title", ""))
+        return if (refs.isEmpty()) null else JSONArray().apply { refs.forEach { add(it) } }.toString()
+    }
+
+    /** 把自动联网的搜索结果 + 网页正文拼成喂给模型的素材（受 [CONTEXT_BUDGET] 上限约束）。 */
     private fun agentMaterial(q: String, hits: List<WebSearcher.Hit>, paras: List<String>): String {
         val sb = StringBuilder()
         sb.append("搜索结果：\n")
@@ -419,7 +449,8 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
             sb.append("\n网页正文：\n")
             paras.forEachIndexed { i, p -> sb.append("[P${i + 1}] ${p}\n") }
         }
-        return sb.toString()
+        val out = sb.toString()
+        return if (out.length > CONTEXT_BUDGET) out.substring(0, CONTEXT_BUDGET) + "\n…（已按上下文预算截断，可用「重新抓取/交给 AI」继续）" else out
     }
 
     /** 抽取文本里的网址/域名目标（含路径，如 gitee.com/qiyu1373、https://x.com/a、qiyu666.dpdns.org）。 */
