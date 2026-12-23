@@ -31,6 +31,7 @@ class SettingsRepository(private val context: Context) {
     fun setDataSaver(enabled: Boolean) = updateConfig { it.copy(dataSaver = enabled) }
     fun setAutoPlayVideos(enabled: Boolean) = updateConfig { it.copy(autoPlayVideos = enabled) }
     fun setBlockPopups(enabled: Boolean) = updateConfig { it.copy(blockPopups = enabled) }
+    fun setBlockAds(enabled: Boolean) = updateConfig { it.copy(blockAds = enabled) }
     fun setLanguage(lang: String) = updateConfig { it.copy(language = lang) }
     fun setSearchEngine(engine: String) = updateConfig { it.copy(searchEngine = engine) }
     fun setUseDesktopMode(enabled: Boolean) = updateConfig { it.copy(useDesktopMode = enabled) }

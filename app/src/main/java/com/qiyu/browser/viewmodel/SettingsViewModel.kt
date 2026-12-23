@@ -34,6 +34,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun setDataSaver(enabled: Boolean) = repo.setDataSaver(enabled)
     fun setAutoPlayVideos(enabled: Boolean) = repo.setAutoPlayVideos(enabled)
     fun setBlockPopups(enabled: Boolean) = repo.setBlockPopups(enabled)
+    fun setBlockAds(enabled: Boolean) = repo.setBlockAds(enabled)
     fun setLanguage(lang: String) {
         repo.setLanguage(lang)
         AppStrings.setLanguage(lang)

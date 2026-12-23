@@ -179,6 +179,10 @@ class WebViewManager(
     // lastPageBytes=当前页已加载字节，sessionBytes=历史页累计
     private val lastPageBytes = mutableMapOf<Int, Long>()
     private var sessionBytes: Long = 0
+    private var sessionBlocked = 0
+
+    /** 会话内被拦截的广告/追踪子资源数 */
+    fun sessionBlocked(): Int = sessionBlocked
 
     /** 当前页已加载字节数（主文档） */
     fun currentPageBytes(tabId: Int): Long = lastPageBytes[tabId] ?: 0L
@@ -779,6 +783,15 @@ class WebViewManager(
             /** 主文档走 HttpURLConnection 加载：精确计数字节；失败时返回 null 让 WebView 正常加载。
              *  转发请求头与 Cookie（WebView 与 HttpURLConnection 不共享 cookie 库）保持登录会话。 */
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest): android.webkit.WebResourceResponse? {
+                // 广告/追踪拦截：非主文档且命中块单 → 返回空响应（拦掉广告/追踪子资源，不挡你主动访问的页）
+                val bu = request.url?.toString()
+                if (bu != null && !request.isForMainFrame && settingsRepo.config.value.blockAds && AdBlocker.isBlocked(bu)) {
+                    sessionBlocked++
+                    addDevNet(tabId, false, bu, "blocked")
+                    val empty = android.webkit.WebResourceResponse(null, "UTF-8", java.io.ByteArrayInputStream(ByteArray(0)))
+                    try { empty.responseCode = 204; empty.reasonPhrase = "Blocked" } catch (_: Exception) {}
+                    return empty
+                }
                 if (request.isForMainFrame) {
                     val scheme = request.url?.scheme
                     if (scheme == "http" || scheme == "https") {

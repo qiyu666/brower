@@ -469,6 +469,14 @@ fun SettingsScreen(
             }
 
             SettingRow(
+                icon = { Icon(Icons.Default.Block, "", modifier = Modifier.size(20.dp)) },
+                title = "拦截广告与追踪",
+                value = if (config.blockAds) AppStrings.t("on") else AppStrings.t("off")
+            ) {
+                viewModel.setBlockAds(!config.blockAds)
+            }
+
+            SettingRow(
                 icon = { Icon(Icons.Default.Computer, "", modifier = Modifier.size(20.dp)) },
                 title = "\u684c\u9762\u6a21\u5f0f",
                 value = if (config.useDesktopMode) AppStrings.t("on") else AppStrings.t("off")
