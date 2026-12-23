@@ -136,6 +136,7 @@ fun FileBrowserView(root: File, title: String, onBack: () -> Unit) {
     // 长按菜单 + 复制/剪切待粘贴 + 重命名 + 详细内容
     var menuTarget by remember { mutableStateOf<File?>(null) }
     var fileClip by remember { mutableStateOf<Pair<File, Boolean>?>(null) } // (文件, 是否剪切)
+    var confirmDel by remember { mutableStateOf<File?>(null) }
     var renameTarget by remember { mutableStateOf<File?>(null) }
     var renameText by remember { mutableStateOf("") }
     val renameFocus = remember { FocusRequester() }
@@ -252,16 +253,30 @@ fun FileBrowserView(root: File, title: String, onBack: () -> Unit) {
             onCut = { fileClip = (mf to true); menuTarget = null },
             onRename = { renameTarget = mf; renameText = ""; menuTarget = null },
             onDetail = { detailTarget = mf; detailInfo = null; menuTarget = null },
-            onDelete = {
-                menuTarget = null
-                scope.launch {
-                    val ok = withContext(Dispatchers.IO) {
-                        if (mf.isDirectory) runCatching { mf.deleteRecursively() }.isSuccess else mf.delete()
-                    }
-                    ver++; toastMsg = if (ok) "已删除" else "删除失败（可能被占用或未删净）"
-                }
-            },
+            onDelete = { menuTarget = null; confirmDel = mf },
             onDismiss = { menuTarget = null }
+        )
+    }
+
+    // 删除确认（文件/文件夹都要确认）
+    val cd = confirmDel
+    if (cd != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDel = null },
+            title = { Text("删除 ${cd.name}？") },
+            text = { Text(if (cd.isDirectory) "将删除该目录及其中全部内容，不可恢复。" else "该文件将被删除，不可恢复。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDel = null
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            if (cd.isDirectory) runCatching { cd.deleteRecursively() }.isSuccess else cd.delete()
+                        }
+                        ver++; toastMsg = if (ok) "已删除" else "删除失败（可能被占用或未删净）"
+                    }
+                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDel = null }) { Text("取消") } }
         )
     }
 

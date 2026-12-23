@@ -84,6 +84,7 @@ fun ContainerScreen(onBack: () -> Unit) {
     var createJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var ptyReady by remember { mutableStateOf(false) }
     val lastEnterAt = remember { longArrayOf(0L) }   // 防连点：几百 ms 内重复“进入”忽略，避免连开多个 proot 崩溃
+    var pendingDel by remember { mutableStateOf<String?>(null) }   // 待确认删除的容器 key
 
     // 容器导入 / 导出
     var importBusy by remember { mutableStateOf(false) }
@@ -281,7 +282,7 @@ fun ContainerScreen(onBack: () -> Unit) {
                     onExport = { startExport(cell.key) },
                     onFiles = { openContainerFiles(cell.key) },
                     onRename = { openRename(cell.key) },
-                    onDelete = { deleteInstance(cell.key) },
+                    onDelete = { pendingDel = cell.key },
                     onRecreate = if (cell.d.importOnly) null else ({ recreateOne(cell.key) })
                 )
             }
@@ -555,6 +556,22 @@ fun ContainerScreen(onBack: () -> Unit) {
             dismissButton = { TextButton(onClick = { renameKey = null }) { Text("取消") } }
         )
     }
+
+    // 删除容器确认
+    if (pendingDel != null) {
+        val key = pendingDel!!
+        AlertDialog(
+            onDismissRequest = { pendingDel = null },
+            title = { Text("删除容器？") },
+            text = { Text("将删除容器「$key」及其 rootfs 数据，不可恢复。确认删除？") },
+            confirmButton = {
+                TextButton(onClick = { pendingDel = null; deleteInstance(key) }) {
+                    Text("删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { pendingDel = null }) { Text("取消") } }
+        )
+    }
 }
 
 /** 字节/秒 格式化成人类可读（xx KB/s 或 x.x MB/s）。 */
@@ -606,7 +623,7 @@ private fun InstanceCard(
                 TextButton(onClick = onExport) { Text(AppStrings.t("container_export"), style = MaterialTheme.typography.bodySmall) }
                 IconButton(onClick = onFiles) { Icon(Icons.Default.Folder, "文件", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.size(17.dp)) }
                 IconButton(onClick = onRename) { Icon(Icons.Default.Edit, "重命名", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.size(17.dp)) }
-                IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, "删除", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.size(17.dp)) }
+                IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, "删除", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp)) }
                 onRecreate?.let { rb -> TextButton(onClick = rb) { Text("重建", style = MaterialTheme.typography.bodySmall) } }
             }
         }
