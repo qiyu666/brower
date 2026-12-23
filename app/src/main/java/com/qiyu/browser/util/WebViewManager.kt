@@ -787,9 +787,9 @@ class WebViewManager(
                 val bu = request.url?.toString()
                 if (bu != null && !request.isForMainFrame && settingsRepo.config.value.blockAds && AdBlocker.isBlocked(bu)) {
                     sessionBlocked++
-                    addDevNet(tabId, false, bu, "blocked")
+                    addDevNet(false, bu, "blocked")
                     val empty = android.webkit.WebResourceResponse(null, "UTF-8", java.io.ByteArrayInputStream(ByteArray(0)))
-                    try { empty.responseCode = 204; empty.reasonPhrase = "Blocked" } catch (_: Exception) {}
+                    runCatching { empty.setResponseCode(204); empty.setReasonPhrase("Blocked") }
                     return empty
                 }
                 if (request.isForMainFrame) {

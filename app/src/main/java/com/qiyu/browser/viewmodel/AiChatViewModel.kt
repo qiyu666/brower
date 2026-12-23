@@ -11,7 +11,6 @@ import com.qiyu.browser.util.AiClient
 import com.qiyu.browser.util.AppStrings
 import com.qiyu.browser.util.WebSearcher
 import org.json.JSONObject
-import org.json.JSONArray
 import com.qiyu.browser.data.local.UsageStats
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -278,6 +277,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
             val thinking = StringBuilder()
             var full = ""
             var reasoning: String? = null
+            var sourcesJson: String? = null
             try {
                 val msgs = mutableListOf(ChatMessage("system", agentProtocol(q)), ChatMessage("user", q))
                 if (image != null) msgs.add(ChatMessage("user", "", image))
@@ -298,7 +298,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                     msgs.add(ChatMessage("user", "自动联网结果（可继续用 [TOOL] 深挖，或基于此直接作答；网站正文为空就说明未能访问到）：\n$note" + agentMaterial(q, baseHits, baseParas)))
                 }
                 val gathered = agentMaterial(q, baseHits, baseParas)
-                val sourcesJson = buildSourcesJson(baseHits, readUrls)
+                sourcesJson = buildSourcesJson(baseHits, readUrls)
                 var answered = false
                 for (round in 1..AGENT_MAX_ROUNDS) {
                     val resp = runCatching { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model, msgs) }.getOrDefault("")
@@ -425,18 +425,15 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** 上下文预算：喂给模型的联网素材总字符上限（防止超窗/费 token）。 */
-    private const val CONTEXT_BUDGET = 16000
-
     /** 把本次联网用到的来源（搜索结果 + 读过的网页）编成 JSON，存到助手消息 sources。 */
     private fun buildSourcesJson(hits: List<WebSearcher.Hit>, readUrls: List<String>): String? {
-        val refs = ArrayList<org.json.JSONObject>()
+        val parts = ArrayList<String>()
         val seen = HashSet<String>()
         for ((ix, h) in hits.withIndex()) if (seen.add(h.url))
-            refs.add(org.json.JSONObject().put("i", "S${ix + 1}").put("kind", "search").put("url", h.url).put("title", h.title))
+            parts.add(JSONObject().put("i", "S${ix + 1}").put("kind", "search").put("url", h.url).put("title", h.title).toString())
         for ((ix, u) in readUrls.withIndex()) if (seen.add(u))
-            refs.add(org.json.JSONObject().put("i", "P${ix + 1}").put("kind", "page").put("url", u).put("title", ""))
-        return if (refs.isEmpty()) null else JSONArray().apply { refs.forEach { add(it) } }.toString()
+            parts.add(JSONObject().put("i", "P${ix + 1}").put("kind", "page").put("url", u).put("title", "").toString())
+        return if (parts.isEmpty()) null else "[" + parts.joinToString(",") + "]"
     }
 
     /** 把自动联网的搜索结果 + 网页正文拼成喂给模型的素材（受 [CONTEXT_BUDGET] 上限约束）。 */
@@ -481,5 +478,6 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         private const val HISTORY_LIMIT = 40
         private const val AGENT_MAX_ROUNDS = 5
         private const val AGENT_MAX_TOOLS_PER_ROUND = 3
+        private const val CONTEXT_BUDGET = 16000
     }
 }

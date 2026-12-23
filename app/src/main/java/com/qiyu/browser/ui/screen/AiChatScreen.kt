@@ -54,7 +54,6 @@ import com.qiyu.browser.model.ModelProvider
 import com.qiyu.browser.ui.component.MarkdownText
 import com.qiyu.browser.util.WebSearcher
 import android.content.Intent
-import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
 import com.qiyu.browser.util.AppStrings
