@@ -163,20 +163,29 @@ class WebSearcher(@Suppress("UNUSED_PARAMETER") context: Context) {
     }
 
     private fun httpGet(rawUrl: String): String {
-        val conn = URL(rawUrl).openConnection() as HttpURLConnection
-        conn.instanceFollowRedirects = true
-        conn.connectTimeout = 12000
-        conn.readTimeout = 18000
-        conn.requestMethod = "GET"
-        conn.setRequestProperty("User-Agent", UA)
-        conn.setRequestProperty("Accept", "text/html,application/xhtml+xml")
-        conn.setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
-        try {
-            if (conn.responseCode !in 200..299) return ""
-            return conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
-        } catch (e: Exception) {
-            return ""
-        } finally { conn.disconnect() }
+        repeat(2) { attempt ->
+            var conn: HttpURLConnection? = null
+            try {
+                conn = URL(rawUrl).openConnection() as HttpURLConnection
+                conn.instanceFollowRedirects = true
+                conn.connectTimeout = 12000
+                conn.readTimeout = 18000
+                conn.requestMethod = "GET"
+                conn.setRequestProperty("User-Agent", UA)
+                conn.setRequestProperty("Accept", "text/html,application/xhtml+xml")
+                conn.setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+                if (conn.responseCode in 200..299) {
+                    val t = runCatching { conn.inputStream.bufferedReader(Charsets.UTF_8).readText() }.getOrDefault("")
+                    if (t.isNotBlank()) return t
+                }
+            } catch (e: Exception) {
+                // 首次抓取失败（慢/瞬时抖动/被拦）→ 下方延时重试
+            } finally {
+                try { conn?.disconnect() } catch (_: Exception) {}
+            }
+            if (attempt == 0) runCatching { Thread.sleep(2000) }   // 隔 2 秒再试一次
+        }
+        return ""
     }
 
     private fun uddg(href: String): String? {
