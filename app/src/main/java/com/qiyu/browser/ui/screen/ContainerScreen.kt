@@ -618,13 +618,20 @@ private fun InstanceCard(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp), modifier = Modifier.fillMaxWidth()) {
                 Text(if (usable) AppStrings.t("container_enter") else "已损坏，先重建", style = MaterialTheme.typography.bodyMedium)
             }
-            // 次操作：导出 / 文件 / 重命名 / 删除 / 重建
+            // 次操作：导出 / 文件 / 重命名 / 重建
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 TextButton(onClick = onExport) { Text(AppStrings.t("container_export"), style = MaterialTheme.typography.bodySmall) }
                 IconButton(onClick = onFiles) { Icon(Icons.Default.Folder, "文件", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.size(17.dp)) }
                 IconButton(onClick = onRename) { Icon(Icons.Default.Edit, "重命名", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.size(17.dp)) }
-                IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, "删除", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp)) }
                 onRecreate?.let { rb -> TextButton(onClick = rb) { Text("重建", style = MaterialTheme.typography.bodySmall) } }
+            }
+            // 删除（醒目：整行红色按钮 + 删前确认）
+            Button(onClick = onDelete, shape = RoundedCornerShape(9.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp), modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Delete, null, Modifier.size(16.dp), tint = Color.White)
+                Spacer(Modifier.size(6.dp))
+                Text("删除容器", style = MaterialTheme.typography.bodyMedium, color = Color.White)
             }
         }
     }
