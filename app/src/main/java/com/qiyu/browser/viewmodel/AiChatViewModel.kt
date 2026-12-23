@@ -267,7 +267,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         if (x.isNotBlank() && x.length >= 20) {
             val out = ArrayList<String>()
             if (t.isNotBlank()) out.add(t)
-            out.add(x.substring(0, 6000))
+            out.add(x.take(6000))
             return out
         }
         return runCatching { searcher.readPagesSuspend(listOf(url), cap) }.getOrDefault(emptyList())
