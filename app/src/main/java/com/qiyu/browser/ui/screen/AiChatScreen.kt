@@ -277,7 +277,6 @@ fun AiChatScreen(
                         ctOpts.forEach { (k, n) ->
                             DropdownMenuItem(
                                 text = { Text("📦 " + n + "（" + k + "）") },
-                                leadingIcon = if (aiCtKey == k) { Icon(Icons.Filled.Check, null, Modifier.size(16.dp)) } else null,
                                 onClick = { vm.setAiContainerKey(k); showCtPick = false })
                         }
                     }
