@@ -1020,7 +1020,7 @@ SSHCFG
         val cmd: Array<String> = if (frDeb.exists()) arrayOf("/usr/local/bin/fakeroot", shellPath, "-c", command)
         else arrayOf(shellPath, "-c", command)
         val args = arrayOf("-0", "--kill-on-exit", "-r", rootfs.absolutePath,
-            "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system", "-w", "/", *cmd)
+            "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system", "-w", "/", "--link2symlink", *cmd)
         val pb = ProcessBuilder(rt.exe.absolutePath, *args)
         val env = pb.environment()
         env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib:/usr/local/lib/aarch64-linux-gnu:/usr/lib/aarch64-linux-gnu:/lib/aarch64-linux-gnu:/usr/local/lib:/usr/lib:/lib"

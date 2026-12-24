@@ -389,9 +389,13 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     private fun buildContainerBlock(): String {
         if (!settings.config.value.aiContainerExec) return ""
         val lst = runCatching { containerEngine.listContainers() }.getOrDefault(emptyList())
-        val toolLine = "[TOOL] container_exec {\"container\":\"<容器键>\",\"cmd\":\"<shell 命令>\"} → 在指定容器里执行 shell 命令并返回输出（可 apt/apk 装软件包、curl、跑脚本）。\n"
-        if (lst.isEmpty()) return toolLine + "当前没有可用容器。\n"
-        return toolLine + "可用容器：" + lst.joinToString("、") { "${it.first}（${it.second}）" } + "\n"
+        val toolLine = "[TOOL] container_exec {\"container\":\"<容器键>\",\"cmd\":\"<shell 命令>\"} → 在你（本浏览器）的 Linux 容器里【实际执行】shell 命令并返回真实输出（apt/apk 装包、curl、跑脚本、查 os-release 等）。\n"
+        if (lst.isEmpty())
+            return toolLine + "⚠ 当前没有已创建的容器实例。若用户要在容器里操作，请告诉他先在「容器」页创建/下载一个（Alpine/Debian/Ubuntu），不要假设能执行。\n"
+        val list = lst.joinToString("、") { "${it.first}（${it.second}）" }
+        return toolLine +
+            "当前可用容器：" + list + "\n" +
+            "重要：只要用户提到要在「容器里」装软件/跑命令/查看内容/执行，就直接用 container_exec 在上面某个容器键上把命令【实际跑掉】并回报真实输出，不要只把命令写给用户让他自己敲、也不要反问操作系统类型（需要时先 container_exec 跑 `cat /etc/os-release` 判断 apk 还是 apt）。\n"
     }
 
     /** 解析模型输出里的 [TOOL] 行 → 工具调用；没有则返回空（=该轮为最终答案）。 */
