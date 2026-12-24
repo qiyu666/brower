@@ -517,26 +517,22 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 _streamingReasoning.value = thinking.toString()
                 val done = ArrayList<String>()
                 for (round in 1..8) {
+                    val doneText = if (done.isEmpty()) "（无）" else done.joinToString("\n")
                     val svcNow = containerEngine.runningServices(key)
                     val svcNowList = if (svcNow.isEmpty()) "（无）" else svcNow.joinToString("\n") { it }
-                    val sys = "你在容器（$key）里做多步操作。系统：\n" + osinfo.take(250) +
-                        "\n之前的对话（保持连贯，以用户最新说法为准）：\n" + (if (history.isBlank()) "（无）" else history) +
-                        "\n用户请求：「" + q + "」\n已完成步骤：\n" + (if (done.isEmpty()) "（还没有）" else done.joinToString("\n")) +
-                        "\n当前常驻服务：\n" + svcNowList +
-                        "\n判断：若用户请求已全部完成，只输出 DONE；否则输出【下一步】的一个动作：\n" +
-                        "  EXEC <shell命令>      执行一条即走命令（装包 apk add/apt-get、curl、mkdir、chmod 等）\n" +
-                        "  SERVICE <shell命令>   启动常驻服务（如 python3 -m http.server 端口）\n" +
-                        "  STOP <all|端口|服务id> 停止常驻服务（关闭某端口就写那个端口号；关闭全部写 all）\n" +
-                        "  READ <路径> / WRITE <路径> / DELETE <路径> / LS <路径>\n" +
-                        "示例：关闭 6690 → 输出「STOP 6690」；启动 5678 → 「SERVICE python3 -m http.server 5678」；美化/改某文件 → WRITE。<端口号必须从上面的“当前常驻服务”里找，不要瞎编。\n" +
-                        "WRITE 的完整新内容从下一行开始。只输出 DONE 或 一行动作（不要解释/围栏，别回空）。"
+                    val sys = "你是容器操作助手，只输出一行动作指令（格式「动作 参数」，别解释、别留空）：\n" +
+                        "EXEC <shell命令>（装包/curl/mkdir 等）；SERVICE <启动命令>（起服务，如 python3 -m http.server 端口）；STOP <端口或all>（关服务）；READ <路径>；WRITE <路径>（文件内容放第二行起）；DELETE <路径>；LS <路径>；DONE（全部完成）\n" +
+                        "例：关6690→STOP 6690；起5678→SERVICE python3 -m http.server 5678"
+                    val ctx = "容器=$key\n之前：\n" + (history.take(200).ifBlank { "（无）" }) +
+                        "\n当前服务：\n" + svcNowList + "\n已完成：\n" + doneText +
+                        "\n用户：" + q + "\n（端口/路径从上面找，别瞎编）"
                     var raw = try { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model,
-                        listOf(ChatMessage("system", sys), ChatMessage("user", "输出下一步"))) } catch (e: Exception) { "" }.trim()
+                        listOf(ChatMessage("system", sys), ChatMessage("user", ctx + "\n输出下一步动作（一行）"))) } catch (e: Exception) { "" }.trim()
                     if (raw.isBlank()) {
                         raw = try { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model,
-                            listOf(ChatMessage("system", sys + "\n（重要：必须输出一行动作，格式如「EXEC <命令>」「STOP <端口>」「SERVICE <命令>」「DONE」，不要回空、不要解释。）"),
-                                ChatMessage("user", "输出下一步"))) } catch (e: Exception) { "" }.trim()
+                            listOf(ChatMessage("system", sys), ChatMessage("user", ctx + "\n请务必只输出一行动作（EXEC/SERVICE/STOP/READ/WRITE/DELETE/LS/DONE），不要留空。"))) } catch (e: Exception) { "" }.trim()
                     }
+                    val modelEmpty = raw.isBlank()
                     val first = raw.lineSequence().firstOrNull()?.trim() ?: ""
                     _streamingReasoning.value = thinking.toString() + "步骤 " + round + ": " + first + "\n"
                     if (first.startsWith("DONE", ignoreCase = true)) break
@@ -559,7 +555,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                         "WRITE" -> { if (p1.isBlank()) { done.add("WRITE (缺路径)"); break }
                             resText = withContext(Dispatchers.IO) { containerEngine.writeContainerFile(key, p1, content) }; desc = "WRITE " + p1 }
                         else -> { val cmd = if (p1.isNotBlank()) p1 else extractCommand(raw)
-                            if (cmd.isBlank()) { done.add("没理解你要的操作（模型未给出有效动作）。请说清：关闭哪个端口？启动什么？改哪个文件？（模型输出：" + raw.take(120) + "）"); break }
+                            if (cmd.isBlank()) { done.add(if (modelEmpty) "模型没有给出有效动作（可能 API 无响应或模型拒绝，可换个更强模型或换个说法）" else "没理解你的指令（模型输出：" + raw.take(120) + "）。请说清：关闭哪个端口？启动什么？改哪个文件？"); break }
                             resText = withContext(Dispatchers.IO) { containerEngine.runCommandInContainer(key, cmd, 180) }; desc = "EXEC " + cmd }
                     }
                     done.add(desc + " → " + resText.lineSequence().firstOrNull().orEmpty().take(120))
