@@ -1058,6 +1058,59 @@ SSHCFG
         } catch (e: Exception) { "!执行失败: " + (e.message ?: e.javaClass.simpleName) }
     }
 
+    // ---------- 常驻服务：由 App 持有的持久 proot 进程（不像 runCommandInContainer 那样跑完即销毁）----------
+    private val svcSeq = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** 在容器里启动一个【常驻】命令（服务）：App 持有其 proot 进程，一直跑到 stopService 或 App 关闭。返回服务 id；失败返回 "!..."。 */
+    fun startService(key: String, command: String, tag: String = ""): String {
+        val rt = prootRuntime() ?: return "!proot 运行时缺失"
+        val rootfs = rootfsDir(key)
+        if (!File(rootfs, "bin").exists()) return "!容器 rootfs 未就绪"
+        installCaBundle(key); installNoaudit(rootfs); ensureRootPasswd(key); provisionDns(key); installRootShim(key)
+        val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
+        val shellPath = when {
+            File(rootfs, "usr/bin/bash").exists() -> "/usr/bin/bash"
+            File(rootfs, "bin/bash").exists() -> "/bin/bash"
+            else -> "/bin/sh"
+        }
+        val frDeb = File(rootfs, "usr/local/bin/fakeroot")
+        val cmd: Array<String> = if (frDeb.exists()) arrayOf("/usr/local/bin/fakeroot", shellPath, "-c", command)
+        else arrayOf(shellPath, "-c", command)
+        // 常驻：不加 --kill-on-exit（进程被 App 持有，服务持续运行）
+        val args = arrayOf("-0", "-r", rootfs.absolutePath,
+            "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system", "-w", "/", "--link2symlink", *cmd)
+        val pb = ProcessBuilder(rt.exe.absolutePath, *args)
+        val env = pb.environment()
+        env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib:/usr/local/lib/aarch64-linux-gnu:/usr/lib/aarch64-linux-gnu:/lib/aarch64-linux-gnu:/usr/local/lib:/usr/lib:/lib"
+        env["PROOT_LOADER"] = rt.loader.absolutePath
+        env["PROOT_LOADER_32"] = rt.loader32.absolutePath
+        env["PROOT_TMP_DIR"] = tmpDir.absolutePath
+        env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        env["HOME"] = "/root"; env["USER"] = "root"; env["LOGNAME"] = "root"
+        env["SSL_CERT_FILE"] = "/etc/ssl/certs/ca-bundle.crt"
+        pb.redirectErrorStream(true)
+        val p = try { pb.start() } catch (e: Exception) { return "!启动失败: " + (e.message ?: e.javaClass.simpleName) }
+        val id = "svc" + svcSeq.incrementAndGet()
+        val sb = StringBuilder()
+        Thread(Runnable {
+            runCatching {
+                val br = p.inputStream.bufferedReader()
+                while (true) { val l = br.readLine() ?: break; synchronized(sb) { if (sb.length < 50000) sb.append(l).append('\n') } }
+            }
+        }).start()
+        ContainerServiceRegistry.add(ContainerServiceRegistry.Running(id, key, tag, command, System.currentTimeMillis(), p, sb))
+        return id
+    }
+
+    fun stopService(id: String): Boolean = ContainerServiceRegistry.stop(id)
+    fun stopServicesInContainer(key: String): Int = ContainerServiceRegistry.stopInContainer(key)
+    fun serviceLog(id: String): String = ContainerServiceRegistry.logTail(id)
+    /** 某容器当前运行的常驻服务描述列表（供 AI/界面）。 */
+    fun runningServices(key: String? = null): List<String> {
+        val items = ContainerServiceRegistry.list().filter { key == null || it.containerKey == key }
+        return items.map { "[${it.containerKey}] " + (if (it.tag.isNotEmpty()) it.tag else it.command) + "（" + it.id + "）" }
+    }
+
     /** 导出某容器实例为 tar.gz 档案（ustar，保留软链/可执行位），供分享/备份/再导入。IO 线程。取消/缺 bin 返 false。 */
     suspend fun exportInstance(key: String, out: OutputStream, onProgress: (Int, Long) -> Unit = { _, _ -> }, shouldCancel: () -> Boolean = { false }): Boolean =
         withContext(Dispatchers.IO) {

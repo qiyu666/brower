@@ -394,39 +394,73 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
             conv.addMessage(AiMessage(conversationId = cid, role = "user", content = q, image = image))
             val thinking = StringBuilder()
             try {
-                // 1. 探测容器系统（判断 apk/apt/yum）
+                // 1. 探测系统 + 列出当前常驻服务
                 val osinfo = withContext(Dispatchers.IO) {
                     containerEngine.runCommandInContainer(key, "cat /etc/os-release 2>/dev/null; cat /etc/alpine-release 2>/dev/null; echo ---; uname -m", 30)
                 }
+                val runningSvc = containerEngine.runningServices(key)
                 thinking.append("🔍 探测容器 ").append(key).append(" 系统：\n").append(osinfo.take(400)).append('\n')
                 _streamingReasoning.value = thinking.toString()
-                // 2. 让模型把用户的话翻译成一条 shell 命令（约束：只输出命令）
-                val cmdSys = "你在一台 Linux 容器里为用户执行命令。该容器系统信息：\n" + osinfo.take(500) +
-                    "\n用户的请求：「" + q + "」\n" +
-                    "请只输出一条要执行的 shell 命令（Alpine 装包用 `apk add`；Debian/Ubuntu 用 `apt-get update && apt-get install -y`；也可 curl/git/运行脚本）。\n" +
-                    "【格式】第一行就是命令本身（不要代码围栏、不要解释、不要多余文字）。"
-                val cmdRaw = try { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model,
-                    listOf(ChatMessage("system", cmdSys), ChatMessage("user", "生成命令"))) } catch (e: Exception) { "" }
-                val cmd = extractCommand(cmdRaw)
-                if (cmd.isBlank()) {
-                    val msg = "未能从你的请求生成可执行命令。请换种说法（如「安装 X」「curl 某地址」）。原始模型输出：\n" + cmdRaw.take(400)
-                    conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = msg, reasoning = thinking.toString()))
-                    return@launch
+                // 2. 让模型决定 模式(ONCE/SERVICE/STOP) + 命令/目标
+                val svcList = if (runningSvc.isEmpty()) "（无）" else runningSvc.joinToString("\n") { it }
+                val cmdSys = "你在一台 Linux 容器（键：" + key + "）里响应用户运维请求。容器系统信息：\n" + osinfo.take(400) +
+                    "\n本容器当前正在运行的常驻服务：\n" + svcList +
+                    "\n用户请求：「" + q + "」\n" +
+                    "请只输出两行（不要解释、不要代码围栏）：\n" +
+                    "第一行：ONCE / SERVICE / STOP 之一。\n" +
+                    "  · ONCE = 跑完即结束的命令（Alpine 装包 apk add；Debian/Ubuntu 用 apt-get update && apt-get install -y；也可 curl/git/查看信息），第二行放这条命令。\n" +
+                    "  · SERVICE = 需长期/常驻运行的命令（http.server、监听端口、sshd、后台服务），第二行放启动命令（原样，不要自己加 & 或 nohup，会被常驻持有）。\n" +
+                    "  · STOP = 用户要停止常驻服务，第二行放 all（停本容器全部）或某服务关键词。\n" +
+                    "第二行：对应的命令或目标。"
+                val out = try { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model,
+                    listOf(ChatMessage("system", cmdSys), ChatMessage("user", "输出模式与命令"))) } catch (e: Exception) { "" }
+                val lines = out.trim().lineSequence().filter { it.isNotBlank() }.map { it.trim() }.toList()
+                val modeU = (lines.getOrNull(0) ?: "").uppercase()
+                val body = lines.getOrNull(1).orEmpty()
+                when {
+                    modeU.contains("SERVICE") -> {
+                        if (body.isBlank()) {
+                            conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = "没拿到要常驻运行的命令。请更具体一点（如「启动 6580 端口的 http 服务」）。", reasoning = thinking.toString()))
+                            return@launch
+                        }
+                        val tag = q.take(16)
+                        val svcId = withContext(Dispatchers.IO) { containerEngine.startService(key, body, tag) }
+                        val started = !svcId.startsWith("!")
+                        thinking.append(if (started) "▶ 启动常驻服务 " + svcId + "（" + key + "）: " + body + "\n" else "启动失败: " + svcId + "\n")
+                        _streamingReasoning.value = thinking.toString()
+                        val log = if (started) withContext(Dispatchers.IO) { containerEngine.serviceLog(svcId) } else ""
+                        val full = if (started) "已在你连接的容器（$key）里【启动常驻服务】：\n\n命令：\n```\n$body\n```\n服务：" + svcId +
+                            "\n\n当前日志：\n```\n" + (if (log.isBlank()) "（暂无输出，服务刚启动，稍后刷新）" else log) + "\n```\n\n该服务会持续运行，直到你停止它或关闭 App。要停止说「停止那个服务」。"
+                            else "启动常驻服务失败：" + svcId
+                        _streamingText.value = full
+                        conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = full, reasoning = thinking.toString()))
+                    }
+                    modeU.contains("STOP") -> {
+                        val n = withContext(Dispatchers.IO) { containerEngine.stopServicesInContainer(key) }
+                        thinking.append("⏹ 停止 ").append(key).append(" 里 ").append(n).append(" 个常驻服务\n")
+                        val full = "已停止容器（$key）里的常驻服务，共 " + n + " 个。" + (if (n == 0) "（本容器没有正在运行的服务）" else "")
+                        _streamingText.value = full
+                        conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = full, reasoning = thinking.toString()))
+                    }
+                    else -> {
+                        val cmd = body.ifBlank { extractCommand(out) }
+                        if (cmd.isBlank()) {
+                            conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = "未能从你的请求生成可执行命令。请换种说法（如「安装 X」「curl 某地址」）。模型原始输出：\n" + out.take(400), reasoning = thinking.toString()))
+                            return@launch
+                        }
+                        thinking.append("⚙ 在容器 ").append(key).append(" 执行：").append(cmd).append('\n')
+                        _streamingReasoning.value = thinking.toString()
+                        val result = withContext(Dispatchers.IO) { containerEngine.runCommandInContainer(key, cmd, 180) }
+                        thinking.append(result.take(800)).append('\n')
+                        val summary = try { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model, listOf(
+                            ChatMessage("system", "根据命令与输出，用一句话说明刚在容器里做了什么、是否成功；若失败指出可能原因。只回一句。"),
+                            ChatMessage("user", "命令：$cmd\n输出：" + result))) } catch (e: Exception) { null }
+                        val sumPart = if (summary != null && summary.isNotBlank()) "\n" + summary.trim() else ""
+                        val full = "已在你连接的容器（$key）里执行：\n\n```\n$cmd\n```\n\n执行结果：\n```\n" + result.take(2000) + "\n```\n" + sumPart
+                        _streamingText.value = full
+                        conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = full, reasoning = thinking.toString()))
+                    }
                 }
-                thinking.append("⚙ 在容器 ").append(key).append(" 执行：").append(cmd).append('\n')
-                _streamingReasoning.value = thinking.toString()
-                // 3. 实际执行
-                val result = withContext(Dispatchers.IO) { containerEngine.runCommandInContainer(key, cmd, 180) }
-                thinking.append(result.take(800)).append('\n')
-                // 4. 一句总结（失败就跳过）
-                val summary = try { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model, listOf(
-                    ChatMessage("system", "根据命令与输出，用一句话说明刚在容器里做了什么、是否成功；若失败指出可能原因。只回一句。"),
-                    ChatMessage("user", "命令：$cmd\n输出：" + result))) } catch (e: Exception) { null }
-                val sumPart = if (summary != null && summary.isNotBlank()) "\n" + summary.trim() else ""
-                val full = "已在你连接的容器（$key）里执行：\n\n```\n$cmd\n```\n\n执行结果：\n```\n" +
-                    result.take(2000) + "\n```\n" + sumPart
-                _streamingText.value = full
-                conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = full, reasoning = thinking.toString()))
             } catch (e: CancellationException) {
                 val partial = _streamingText.value
                 if (partial.isNotEmpty()) conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = partial, reasoning = thinking.toString()))
