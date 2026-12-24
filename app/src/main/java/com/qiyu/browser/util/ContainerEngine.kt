@@ -1111,6 +1111,57 @@ SSHCFG
         return items.map { "[${it.containerKey}] " + (if (it.tag.isNotEmpty()) it.tag else it.command) + "（" + it.id + "）" }
     }
 
+    // ---------- 容器文件操作（rootfs 在宿主上就是个目录，直接对宿主文件操作；带越界防护）----------
+
+    /** 把容器内路径解析到宿主文件；越界/非法（.. 穿越、符号链接指向容器外）返回 null。 */
+    private fun containerFile(key: String, userPath: String): File? {
+        val root = rootfsDir(key)
+        var rel = userPath.trim()
+        if (rel.isEmpty() || rel == "/") return root
+        if (!rel.startsWith("/")) rel = "/" + rel
+        val f = File(root, rel.trimStart('/'))
+        val rootCanon = runCatching { root.canonicalPath }.getOrDefault(root.absolutePath)
+        val fCanon = runCatching { f.canonicalPath }.getOrDefault(f.absolutePath)
+        if (fCanon != rootCanon && !fCanon.startsWith(rootCanon + File.separator)) return null
+        return f
+    }
+
+    /** 读容器内文件内容（超限截断）。 */
+    fun readContainerFile(key: String, path: String, cap: Int = 40000): String {
+        val f = containerFile(key, path) ?: return "!路径非法或越出容器: " + path
+        if (!f.exists()) return "!文件不存在: " + path
+        if (f.isDirectory) return "!这是目录，不是文件: " + path
+        val t = runCatching { f.readText() }.getOrNull() ?: return "!读取失败: " + path
+        return if (t.length > cap) "（文件较长，仅显示前 " + cap + " 字符，共 " + t.length + "）\n" + t.substring(0, cap) else t
+    }
+
+    /** 写/改容器内文件（自动建父目录）。 */
+    fun writeContainerFile(key: String, path: String, content: String): String {
+        val f = containerFile(key, path) ?: return "!路径非法或越出容器: " + path
+        return try {
+            f.parentFile?.mkdirs()
+            f.writeText(content)
+            "已写入 " + path + "（" + content.length + " 字符）"
+        } catch (e: Exception) { "!写入失败: " + (e.message ?: e.javaClass.simpleName) }
+    }
+
+    /** 删除容器内文件/目录。 */
+    fun deleteContainerFile(key: String, path: String): String {
+        val f = containerFile(key, path) ?: return "!路径非法或越出容器: " + path
+        if (!f.exists()) return "!不存在: " + path
+        return if (runCatching { f.deleteDir() }.getOrDefault(false)) "已删除 " + path else "!删除失败: " + path
+    }
+
+    /** 列容器内目录。 */
+    fun listContainerDir(key: String, path: String = "/"): String {
+        val f = containerFile(key, path) ?: return "!路径非法或越出容器: " + path
+        if (!f.exists()) return "!不存在: " + path
+        if (!f.isDirectory) return "（这是文件，不是目录）" + path
+        val entries = f.listFiles()
+        if (entries.isNullOrEmpty()) return "（空目录）"
+        return entries.sortedBy { it.name }.joinToString("\n") { (if (it.isDirectory) "📁 " else "📄 ") + it.name + (if (it.isDirectory) "/" else "  " + humanSize(it.length())) }
+    }
+
     /** 导出某容器实例为 tar.gz 档案（ustar，保留软链/可执行位），供分享/备份/再导入。IO 线程。取消/缺 bin 返 false。 */
     suspend fun exportInstance(key: String, out: OutputStream, onProgress: (Int, Long) -> Unit = { _, _ -> }, shouldCancel: () -> Boolean = { false }): Boolean =
         withContext(Dispatchers.IO) {

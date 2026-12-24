@@ -86,6 +86,8 @@ fun AiChatScreen(
     val aiCtKey by vm.aiContainerKey.collectAsStateWithLifecycle()
     var showCtPick by remember { mutableStateOf(false) }
     val containerExecOn = vm.isContainerExecEnabled()
+    val agenticMode by vm.agenticMode.collectAsStateWithLifecycle()
+    var showModePick by remember { mutableStateOf(false) }
     val configured = vm.isConfigured()
     var input by remember { mutableStateOf("") }
     var showList by remember { mutableStateOf(false) }
@@ -248,25 +250,33 @@ fun AiChatScreen(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
+                DropdownMenu(expanded = showModePick, onDismissRequest = { showModePick = false }) {
+                    DropdownMenuItem(text = { Text("AI 对话") }, onClick = { vm.setAiMode(0); showModePick = false })
+                    DropdownMenuItem(text = { Text("联网搜索") }, onClick = { vm.setAiMode(1); showModePick = false })
+                    DropdownMenuItem(text = { Text("Agnes 模式（容器操作）") }, onClick = { vm.setAiMode(2); showModePick = false })
+                }
                 Row(
                     modifier = Modifier
                         .background(
-                            if (searchMode) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                            if (agenticMode || searchMode) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
                             else MaterialTheme.colorScheme.surfaceVariant,
                             shape = RoundedCornerShape(14.dp)
                         )
-                        .clickable { vm.toggleSearchMode() }
+                        .clickable { showModePick = true }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Filled.Search, null, Modifier.size(16.dp),
-                        tint = if (searchMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                    Icon(Icons.Filled.AutoAwesome, null, Modifier.size(16.dp),
+                        tint = if (agenticMode || searchMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (searchMode) AppStrings.t("ai_mode_search") else AppStrings.t("ai_mode_chat"),
+                    Text(if (agenticMode) "Agnes" else if (searchMode) AppStrings.t("ai_mode_search") else AppStrings.t("ai_mode_chat"),
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (searchMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                        color = if (agenticMode || searchMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                    Spacer(Modifier.width(2.dp))
+                    Icon(Icons.Filled.ExpandMore, null, Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
                 }
-                if (containerExecOn) {
+                if (containerExecOn || agenticMode) {
                     Spacer(Modifier.width(6.dp))
                     val ctOpts = remember(showCtPick) { vm.availableContainers() }
                     val ctName = aiCtKey?.let { k -> ctOpts.firstOrNull { it.first == k }?.second ?: k }
