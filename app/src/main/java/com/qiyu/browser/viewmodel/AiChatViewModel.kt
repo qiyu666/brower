@@ -11,6 +11,7 @@ import com.qiyu.browser.util.AiClient
 import com.qiyu.browser.util.AppStrings
 import com.qiyu.browser.util.WebSearcher
 import com.qiyu.browser.util.JsPageReader
+import com.qiyu.browser.util.ContainerEngine
 import org.json.JSONObject
 import com.qiyu.browser.data.local.UsageStats
 import kotlinx.coroutines.CancellationException
@@ -19,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -259,6 +261,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
 
     /** 联网搜索后回答：先后台搜索（用户配置的引擎），把结果喂给模型。 */
     private val searcher = WebSearcher(getApplication())
+    private val containerEngine = ContainerEngine(getApplication())
     private val jsReader = JsPageReader(getApplication())
 
     /** 抓一个 URL 的正文：优先 WebView 渲染（JS/SPA 也能拿到），失败回退纯 HTTP。 */
@@ -298,7 +301,8 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
             var reasoning: String? = null
             var sourcesJson: String? = null
             try {
-                val msgs = mutableListOf(ChatMessage("system", agentProtocol(q)), ChatMessage("user", q))
+                val containerBlock = buildContainerBlock()
+                val msgs = mutableListOf(ChatMessage("system", agentProtocol(q, containerBlock)), ChatMessage("user", q))
                 if (image != null) msgs.add(ChatMessage("user", "", image))
                 // 基础联网：抓用户指定的网址/域名(含路径，如 gitee.com/qiyu1373) + 搜索，喂给模型；不靠模型自觉
                 val userTargets = extractWebTargets(q)
@@ -366,12 +370,13 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /** agent 工具协议：告诉模型可用 web_search / web_read，以及何时直接作答。 */
-    private fun agentProtocol(q: String): String =
+    private fun agentProtocol(q: String, containerBlock: String = ""): String =
         "你是联网问答助手，可调用工具收集资料再作答。\n" +
         "工具（需要时每行一个，一次最多 3 行，可分多轮）：\n" +
         "[TOOL] web_search {\"query\":\"关键词\"}\n" +
         "[TOOL] web_read {\"url\":\"https://…\"}\n" +
         "[TOOL] web_read {\"urls\":[\"https://…\",\"https://…\"]}\n" +
+        containerBlock +
         "工作方式：\n" +
         "- 先 web_search 拿一批结果，再挑 1-3 个相关页用 web_read 读正文（或读某平台主页，如 github.com/账号）；资料不够可再搜/再读。\n" +
         "- 资料足够后，直接输出最终答案，不要再输出任何 [TOOL] 行。\n" +
@@ -379,6 +384,15 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         "- 搜索词具体中性（人名/平台/主题），别加\"是谁/真实身份/查询\"这类意图词。\n" +
         "- 最终答案：用中文，基于工具资料写一份完整、详细、有条理的回答（不要只回一句话），必要时标注来源 URL；资料不足就如实说明，别臆造。\n" +
         "用户问题：$q"
+
+    /** 拼“AI 可用容器”块（开关开 + 有容器时）：告诉模型可用 container_exec 在哪个容器跑命令。 */
+    private fun buildContainerBlock(): String {
+        if (!settings.config.value.aiContainerExec) return ""
+        val lst = runCatching { containerEngine.listContainers() }.getOrDefault(emptyList())
+        val toolLine = "[TOOL] container_exec {\"container\":\"<容器键>\",\"cmd\":\"<shell 命令>\"} → 在指定容器里执行 shell 命令并返回输出（可 apt/apk 装软件包、curl、跑脚本）。\n"
+        if (lst.isEmpty()) return toolLine + "当前没有可用容器。\n"
+        return toolLine + "可用容器：" + lst.joinToString("、") { "${it.first}（${it.second}）" } + "\n"
+    }
 
     /** 解析模型输出里的 [TOOL] 行 → 工具调用；没有则返回空（=该轮为最终答案）。 */
     private fun agentTools(resp: String): List<JSONObject> {
@@ -399,7 +413,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 name = rest.substring(0, if (sp > 0) sp else rest.length).trim()
                 args = if (sp >= 0) try { JSONObject(rest.substring(sp + 1).trim()) } catch (e: Exception) { JSONObject() } else JSONObject()
             }
-            if (name == "web_search" || name == "web_read") out.add(JSONObject().put("tool", name).put("args", args))
+            if (name == "web_search" || name == "web_read" || name == "container_exec") out.add(JSONObject().put("tool", name).put("args", args))
             if (out.size >= AGENT_MAX_TOOLS_PER_ROUND) break
         }
         return out
@@ -430,6 +444,18 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                         if (paras.isEmpty()) "（抓取为空，可能被反爬/需登录）" else paras.joinToString("\n")
                     }
                 }
+                "container_exec" -> {
+                    if (!settings.config.value.aiContainerExec) "（未开启「AI 可在容器执行命令」，需先在设置里打开）"
+                    else {
+                        val key = args.optString("container").ifBlank { args.optString("key") }
+                        val cmd = args.optString("cmd").ifBlank { args.optString("command") }
+                        if (cmd.isBlank()) "（container_exec 缺 cmd）"
+                        else {
+                            val raw = withContext(Dispatchers.IO) { containerEngine.runCommandInContainer(key, cmd, 120) }
+                            raw.take(6000)
+                        }
+                    }
+                }
                 else -> "未知工具"
             }
             parts.add(res)
@@ -443,6 +469,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
             val args = c.optJSONObject("args") ?: JSONObject()
             sb.append(when (c.getString("tool")) {
                 "web_search" -> "🔍 搜索: " + args.optString("query").ifBlank { args.optString("keyword") }
+                "container_exec" -> "⚙ 容器执行 [" + args.optString("container") + "]: " + args.optString("cmd").ifBlank { args.optString("command") }
                 else -> "📄 读取: " + args.optString("url").ifBlank { args.optString("urls", "") }
             }).append('\n')
         }

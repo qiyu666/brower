@@ -35,6 +35,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun setAutoPlayVideos(enabled: Boolean) = repo.setAutoPlayVideos(enabled)
     fun setBlockPopups(enabled: Boolean) = repo.setBlockPopups(enabled)
     fun setBlockAds(enabled: Boolean) = repo.setBlockAds(enabled)
+    fun setAiContainerExec(enabled: Boolean) = repo.updateConfig { it.copy(aiContainerExec = enabled) }
     fun setLanguage(lang: String) {
         repo.setLanguage(lang)
         AppStrings.setLanguage(lang)

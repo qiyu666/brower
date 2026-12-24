@@ -14,5 +14,6 @@ data class BrowserConfig(
     val downloadDir: String = "default",
     val aiBaseUrl: String = "",
     val aiApiKey: String = "",
-    val aiModel: String = ""
+    val aiModel: String = "",
+    val aiContainerExec: Boolean = false
 )

@@ -178,7 +178,8 @@ class SettingsRepository(private val context: Context) {
             downloadDir = prefs.getString("download_dir", "default") ?: "default",
             aiBaseUrl = prefs.getString("ai_base_url", "") ?: "",
             aiApiKey = SecretsCrypto.decrypt(prefs.getString("ai_api_key", "") ?: ""),
-            aiModel = prefs.getString("ai_model", "") ?: ""
+            aiModel = prefs.getString("ai_model", "") ?: "",
+            aiContainerExec = prefs.getBoolean("ai_container_exec", false)
         )
     }
 
@@ -239,6 +240,7 @@ class SettingsRepository(private val context: Context) {
             putString("ai_base_url", config.aiBaseUrl)
             putString("ai_api_key", SecretsCrypto.encrypt(config.aiApiKey))
             putString("ai_model", config.aiModel)
+            putBoolean("ai_container_exec", config.aiContainerExec)
         }.apply()
     }
 }

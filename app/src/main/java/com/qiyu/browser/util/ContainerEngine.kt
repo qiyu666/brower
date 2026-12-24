@@ -992,6 +992,62 @@ SSHCFG
     /** 实例键 → 所属发行版（基础/副本都归到基础类型；custom 归到 importOnly 项）。 */
     fun distroInfoOf(key: String): DistroInfo? = distros.firstOrNull { it.id == instanceKeyOf(key) }
 
+    /** 列出所有容器实例：(键, 显示名)。供 AI 选择目标容器。 */
+    fun listContainers(): List<Pair<String, String>> {
+        val out = ArrayList<Pair<String, String>>()
+        for (d in distros)
+            for (k in instancesOf(d))
+                out.add(k to containerName(k).ifEmpty { k })
+        return out
+    }
+
+    /**
+     * 在容器内非交互执行一条 shell 命令并捕获输出（供 AI 等调用）。同 ptyCommand 的 provisioning（ca/DNS/apt/root 伪装）。
+     * 返回带 [exit N] 的输出（超 6000 字符只保留尾部）；proot/容器不可用时返回 "!..." 提示。
+     */
+    fun runCommandInContainer(key: String, command: String, timeoutSec: Int = 90): String {
+        val rt = prootRuntime() ?: return "!proot 运行时缺失"
+        val rootfs = rootfsDir(key)
+        if (!File(rootfs, "bin").exists()) return "!容器 rootfs 未就绪"
+        installCaBundle(key); installNoaudit(rootfs); ensureRootPasswd(key); provisionDns(key); installRootShim(key)
+        val tmpDir = File(app.filesDir, "container/proot-tmp").apply { mkdirs() }
+        val shellPath = when {
+            File(rootfs, "usr/bin/bash").exists() -> "/usr/bin/bash"
+            File(rootfs, "bin/bash").exists() -> "/bin/bash"
+            else -> "/bin/sh"
+        }
+        val frDeb = File(rootfs, "usr/local/bin/fakeroot")
+        val cmd: Array<String> = if (frDeb.exists()) arrayOf("/usr/local/bin/fakeroot", shellPath, "-c", command)
+        else arrayOf(shellPath, "-c", command)
+        val args = arrayOf("-0", "--kill-on-exit", "-r", rootfs.absolutePath,
+            "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system", "-w", "/", *cmd)
+        val pb = ProcessBuilder(rt.exe.absolutePath, *args)
+        val env = pb.environment()
+        env["LD_LIBRARY_PATH"] = "/system/lib64:/system/lib:/usr/local/lib/aarch64-linux-gnu:/usr/lib/aarch64-linux-gnu:/lib/aarch64-linux-gnu:/usr/local/lib:/usr/lib:/lib"
+        env["PROOT_LOADER"] = rt.loader.absolutePath
+        env["PROOT_LOADER_32"] = rt.loader32.absolutePath
+        env["PROOT_TMP_DIR"] = tmpDir.absolutePath
+        env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        env["HOME"] = "/root"; env["USER"] = "root"; env["LOGNAME"] = "root"
+        env["SSL_CERT_FILE"] = "/etc/ssl/certs/ca-bundle.crt"
+        pb.redirectErrorStream(true)
+        return try {
+            val p = pb.start()
+            val buf = java.lang.StringBuilder()
+            val lock = Any()
+            val drain = Thread {
+                runCatching { p.inputStream.bufferedReader().use { ins -> while (true) { val l = ins.readLine() ?: break; synchronized(lock) { if (buf.length() < 60000) buf.append(l).append("\n") } } } }
+            drain.start()
+            val done = p.waitFor(timeoutSec.toLong(), java.util.concurrent.TimeUnit.SECONDS)
+            if (!done) { p.destroyForcibly(); drain.join(1500); return "（命令超时 " + timeoutSec + "s，已中止）\n" + buf.toString().take(2000) }
+            drain.join(2000)
+            val code = p.exitValue()
+            val out = buf.toString()
+            val tail = if (out.length > 6000) out.substring(out.length - 4000) else out
+            "[exit " + code + "]\n" + (if (tail.isBlank()) "(无输出)" else tail)
+        } catch (e: Exception) { "!执行失败: " + (e.message ?: e.javaClass.simpleName) }
+    }
+
     /** 导出某容器实例为 tar.gz 档案（ustar，保留软链/可执行位），供分享/备份/再导入。IO 线程。取消/缺 bin 返 false。 */
     suspend fun exportInstance(key: String, out: OutputStream, onProgress: (Int, Long) -> Unit = { _, _ -> }, shouldCancel: () -> Boolean = { false }): Boolean =
         withContext(Dispatchers.IO) {
