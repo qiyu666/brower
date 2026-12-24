@@ -67,6 +67,16 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     val searchMode: StateFlow<Boolean> = _searchMode
     fun toggleSearchMode() { _searchMode.value = !_searchMode.value }
 
+    /** “AI 可在容器执行命令”开关是否开。 */
+    fun isContainerExecEnabled() = settings.config.value.aiContainerExec
+
+    // 用户在 AI 界面选中的“已连接”容器；非空时 AI 在该容器直接执行命令。
+    private val _aiContainerKey = MutableStateFlow<String?>(null)
+    val aiContainerKey: StateFlow<String?> = _aiContainerKey
+    fun setAiContainerKey(key: String?) { _aiContainerKey.value = key }
+    /** 可选的容器实例（键, 显示名），供 AI 界面选择。 */
+    fun availableContainers(): List<Pair<String, String>> = containerEngine.listContainers()
+
     private var job: Job? = null
 
     val providers: StateFlow<List<ModelProvider>> = settings.providers
@@ -388,14 +398,19 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     /** 拼“AI 可用容器”块（开关开 + 有容器时）：告诉模型可用 container_exec 在哪个容器跑命令。 */
     private fun buildContainerBlock(): String {
         if (!settings.config.value.aiContainerExec) return ""
-        val lst = runCatching { containerEngine.listContainers() }.getOrDefault(emptyList())
-        val toolLine = "[TOOL] container_exec {\"container\":\"<容器键>\",\"cmd\":\"<shell 命令>\"} → 在你（本浏览器）的 Linux 容器里【实际执行】shell 命令并返回真实输出（apt/apk 装包、curl、跑脚本、查 os-release 等）。\n"
-        if (lst.isEmpty())
-            return toolLine + "⚠ 当前没有已创建的容器实例。若用户要在容器里操作，请告诉他先在「容器」页创建/下载一个（Alpine/Debian/Ubuntu），不要假设能执行。\n"
-        val list = lst.joinToString("、") { "${it.first}（${it.second}）" }
+        val all = runCatching { containerEngine.listContainers() }.getOrDefault(emptyList())
+        val toolLine = "[TOOL] container_exec {\"container\":\"<容器键>\",\"cmd\":\"<shell 命令>\"} → 在本浏览器的 Linux 容器里【实际执行】shell 命令并返回真实输出（apt/apk 装包、curl、跑脚本、查 os-release 等）。"
+        val selected = _aiContainerKey.value
+        if (selected != null) {
+            val nm = all.firstOrNull { it.first == selected }?.second ?: selected
+            return toolLine + "\n你已连接到容器 " + selected + "（" + nm + "）。用户要装软件/跑命令/查看/执行时，【立即】用 container_exec 在这个容器键（" + selected + "）上把命令跑掉并回报真实输出。你有这个能力，不要回复说“无法访问本地/proot 容器环境”。"
+        }
+        if (all.isEmpty())
+            return toolLine + "\n当前没有已创建的容器实例。若用户要在容器里操作，请告诉他先在「容器」页创建/下载一个；不要假设能执行，也不要说无法访问。"
+        val list = all.joinToString("、") { "${it.first}（${it.second}）" }
         return toolLine +
-            "当前可用容器：" + list + "\n" +
-            "重要：只要用户提到要在「容器里」装软件/跑命令/查看内容/执行，就直接用 container_exec 在上面某个容器键上把命令【实际跑掉】并回报真实输出，不要只把命令写给用户让他自己敲、也不要反问操作系统类型（需要时先 container_exec 跑 `cat /etc/os-release` 判断 apk 还是 apt）。\n"
+            "\n当前可用容器：" + list + "\n" +
+            "用户要「在容器里」装/跑/查/执行时，直接用 container_exec 实际执行并回报输出（需判断包管理器可先跑 `cat /etc/os-release`）。你有这个能力，不要说无法访问本地/容器环境。\n"
     }
 
     /** 解析模型输出里的 [TOOL] 行 → 工具调用；没有则返回空（=该轮为最终答案）。 */

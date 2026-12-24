@@ -83,6 +83,9 @@ fun AiChatScreen(
     val activeProviderId by vm.activeProviderId.collectAsStateWithLifecycle()
     val searching by vm.searching.collectAsStateWithLifecycle()
     val searchMode by vm.searchMode.collectAsStateWithLifecycle()
+    val aiCtKey by vm.aiContainerKey.collectAsStateWithLifecycle()
+    var showCtPick by remember { mutableStateOf(false) }
+    val containerExecOn = vm.isContainerExecEnabled()
     val configured = vm.isConfigured()
     var input by remember { mutableStateOf("") }
     var showList by remember { mutableStateOf(false) }
@@ -262,6 +265,39 @@ fun AiChatScreen(
                     Text(if (searchMode) AppStrings.t("ai_mode_search") else AppStrings.t("ai_mode_chat"),
                         style = MaterialTheme.typography.labelSmall,
                         color = if (searchMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                }
+                if (containerExecOn) {
+                    Spacer(Modifier.width(6.dp))
+                    val ctOpts = remember(showCtPick) { vm.availableContainers() }
+                    val ctName = aiCtKey?.let { k -> ctOpts.firstOrNull { it.first == k }?.second ?: k }
+                    DropdownMenu(expanded = showCtPick, onDismissRequest = { showCtPick = false }) {
+                        DropdownMenuItem(
+                            text = { Text(if (aiCtKey == null) "不连接容器" else "断开容器连接") },
+                            onClick = { vm.setAiContainerKey(null); showCtPick = false })
+                        ctOpts.forEach { (k, n) ->
+                            DropdownMenuItem(
+                                text = { Text("📦 " + n + "（" + k + "）") },
+                                leadingIcon = if (aiCtKey == k) { Icon(Icons.Filled.Check, null, Modifier.size(16.dp)) } else null,
+                                onClick = { vm.setAiContainerKey(k); showCtPick = false })
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .background(
+                                if (aiCtKey != null) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                                else MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(14.dp))
+                            .clickable { showCtPick = true }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("📦 " + (ctName ?: "选容器"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (aiCtKey != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.Filled.ExpandMore, null, Modifier.size(14.dp),
+                            tint = if (aiCtKey != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                    }
                 }
                 Spacer(Modifier.width(6.dp))
                 IconButton(onClick = { imagePicker.launch("image/*") }) {
