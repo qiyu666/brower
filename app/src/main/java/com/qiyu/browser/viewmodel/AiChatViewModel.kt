@@ -295,6 +295,8 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     fun smartSend(question: String, image: String? = null) {
         val q = question.trim()
         if ((q.isEmpty() && image == null) || _streaming.value || _searching.value || !isConfigured()) return
+        val ctKey = _aiContainerKey.value
+        if (ctKey != null) { askContainer(ctKey, q, image); return }
         if (q.length < 6) { send(q, image); return }
         if (!_searchMode.value) { send(q, image); return }
         val p = effectiveProvider() ?: run { send(q, image); return }
@@ -377,6 +379,77 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 _streamingReasoning.value = ""
             }
         }
+    }
+
+    /** 容器快路径：把用户的话翻译成一条 shell 命令，在选定容器里【实际执行】并回报真实输出（不靠模型自觉用工具）。 */
+    private fun askContainer(key: String, q: String, image: String?) {
+        val p = effectiveProvider() ?: run { _error.value = "未配置 AI 提供商"; return }
+        _error.value = null
+        _streaming.value = true
+        _streamingText.value = ""
+        _streamingReasoning.value = ""
+        _searching.value = true
+        job = scope.launch {
+            val cid = _currentId.value ?: newId().also { _currentId.value = it }
+            conv.addMessage(AiMessage(conversationId = cid, role = "user", content = q, image = image))
+            val thinking = StringBuilder()
+            try {
+                // 1. 探测容器系统（判断 apk/apt/yum）
+                val osinfo = withContext(Dispatchers.IO) {
+                    containerEngine.runCommandInContainer(key, "cat /etc/os-release 2>/dev/null; cat /etc/alpine-release 2>/dev/null; echo ---; uname -m", 30)
+                }
+                thinking.append("🔍 探测容器 ").append(key).append(" 系统：\n").append(osinfo.take(400)).append('\n')
+                _streamingReasoning.value = thinking.toString()
+                // 2. 让模型把用户的话翻译成一条 shell 命令（约束：只输出命令）
+                val cmdSys = "你在一台 Linux 容器里为用户执行命令。该容器系统信息：\n" + osinfo.take(500) +
+                    "\n用户的请求：「" + q + "」\n" +
+                    "请只输出一条要执行的 shell 命令（Alpine 装包用 `apk add`；Debian/Ubuntu 用 `apt-get update && apt-get install -y`；也可 curl/git/运行脚本）。\n" +
+                    "【格式】第一行就是命令本身（不要代码围栏、不要解释、不要多余文字）。"
+                val cmdRaw = runCatching { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model,
+                    listOf(ChatMessage("system", cmdSys), ChatMessage("user", "生成命令"))) }.getOrDefault("")
+                val cmd = extractCommand(cmdRaw)
+                if (cmd.isBlank()) {
+                    val msg = "未能从你的请求生成可执行命令。请换种说法（如「安装 X」「curl 某地址」）。原始模型输出：\n" + cmdRaw.take(400)
+                    conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = msg, reasoning = thinking.toString()))
+                    return@launch
+                }
+                thinking.append("⚙ 在容器 ").append(key).append(" 执行：").append(cmd).append('\n')
+                _streamingReasoning.value = thinking.toString()
+                // 3. 实际执行
+                val result = withContext(Dispatchers.IO) { containerEngine.runCommandInContainer(key, cmd, 180) }
+                thinking.append(result.take(800)).append('\n')
+                // 4. 一句总结（失败就跳过）
+                val summary = runCatching {
+                    AiClient.chatOnce(p.baseUrl, p.apiKey, p.model, listOf(
+                        ChatMessage("system", "根据命令与输出，用一句话说明刚在容器里做了什么、是否成功；若失败指出可能原因。只回一句。"),
+                        ChatMessage("user", "命令：$cmd\n输出：" + result)
+                    )).getOrDefault("")
+                }.getOrNull()
+                val full = "已在你连接的容器（$key）里执行：\n\n```\n$cmd\n```\n\n执行结果：\n```\n" +
+                    result.take(2000) + "\n```\n" + (if (isNullOrBlank(summary)) "" else "\n" + summary.trim())
+                _streamingText.value = full
+                conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = full, reasoning = thinking.toString()))
+            } catch (e: CancellationException) {
+                val partial = _streamingText.value
+                if (partial.isNotEmpty()) conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = partial, reasoning = thinking.toString()))
+            } catch (e: Exception) {
+                _error.value = e.message ?: AppStrings.t("ai_error")
+            } finally {
+                _streaming.value = false
+                _searching.value = false
+                _streamingText.value = ""
+                _streamingReasoning.value = ""
+            }
+        }
+    }
+
+    /** 从模型输出里提取一条 shell 命令（优先第一个代码围栏，否则第一行非空文本）。 */
+    private fun extractCommand(s: String): String {
+        var t = s.trim()
+        val fence = Regex("```[a-zA-Z]*\n?(.*?)```", RegexOption.DOT_MATCHES_ALL).find(t)
+        if (fence != null) t = fence.groupValues[1].trim()
+        t = t.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: t
+        return t
     }
 
     /** agent 工具协议：告诉模型可用 web_search / web_read，以及何时直接作答。 */
