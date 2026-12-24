@@ -135,6 +135,10 @@ fun BrowserNavHost(
             AiChatScreen(
                 onBack = { navController.popBackStack() },
                 onNavigateToSettings = { navController.navigate(Destinations.SETTINGS) },
+                onOpenUrl = { url ->
+                    navController.popBackStack(Destinations.BROWSER, inclusive = false)
+                    onOpenUrlInCurrentTab(url)
+                },
                 getPageContext = { onResult ->
                     val tabId = tabsVM.activeTab.value?.id
                     if (tabId == null) onResult(null)

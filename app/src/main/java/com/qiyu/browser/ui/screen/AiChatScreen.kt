@@ -67,6 +67,7 @@ fun AiChatScreen(
     onBack: () -> Unit,
     onNavigateToSettings: () -> Unit,
     getPageContext: ((PageContext?) -> Unit) -> Unit = {},
+    onOpenUrl: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val vm: AiChatViewModel = viewModel()
@@ -195,7 +196,8 @@ fun AiChatScreen(
                                             m.content, m.reasoning, pageCites(m.content, prevCtx?.content),
                                             m.sources,
                                             onFeed = { url -> vm.feedSource(url) },
-                                            fetcher = { url, cb -> vm.fetchSourceText(url) { cb(it) } }
+                                            fetcher = { url, cb -> vm.fetchSourceText(url) { cb(it) } },
+                                            onOpen = onOpenUrl
                                         )
                                     }
                                 } else {
@@ -575,7 +577,7 @@ private fun ThinkingBlock(reasoning: String, defaultExpanded: Boolean = false) {
 }
 
 @Composable
-private fun AssistantBubble(content: String, reasoning: String? = null, cites: List<Pair<Int, String>> = emptyList(), sources: String? = null, onFeed: ((String) -> Unit)? = null, fetcher: ((String, (List<String>) -> Unit) -> Unit)? = null) {
+private fun AssistantBubble(content: String, reasoning: String? = null, cites: List<Pair<Int, String>> = emptyList(), sources: String? = null, onFeed: ((String) -> Unit)? = null, fetcher: ((String, (List<String>) -> Unit) -> Unit)? = null, onOpen: ((String) -> Unit)? = null) {
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalAlignment = Alignment.Start) {
         if (!reasoning.isNullOrBlank()) {
             // agent 联网工具步骤（🔍搜索/📄读取）默认展开，免得看不到“思考过程”
@@ -590,7 +592,7 @@ private fun AssistantBubble(content: String, reasoning: String? = null, cites: L
         ) {
             if (content.isNotBlank()) MarkdownText(content)
         }
-        SourceBlock(parseSources(sources), onFeed, fetcher)
+        SourceBlock(parseSources(sources), onFeed, fetcher, onOpen)
         if (cites.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
             Column(Modifier.fillMaxWidth()
@@ -961,7 +963,7 @@ private fun parseSources(json: String?): List<Src> {
 
 /** 来源块：可点引用 + 二次抓取（抓取该来源正文展开）+ 交给 AI + 打开。 */
 @Composable
-private fun SourceBlock(srcs: List<Src>, onFeed: ((String) -> Unit)?, fetcher: ((String, (List<String>) -> Unit) -> Unit)?) {
+private fun SourceBlock(srcs: List<Src>, onFeed: ((String) -> Unit)?, fetcher: ((String, (List<String>) -> Unit) -> Unit)?, onOpen: ((String) -> Unit)?) {
     if (srcs.isEmpty()) return
     val context = LocalContext.current
     Spacer(Modifier.height(8.dp))
@@ -970,7 +972,7 @@ private fun SourceBlock(srcs: List<Src>, onFeed: ((String) -> Unit)?, fetcher: (
     Column {
         srcs.forEach { s ->
             SourceRow(s, onFeed, fetcher) { url ->
-                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                onOpen?.invoke(url) ?: runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
             }
         }
     }
