@@ -512,76 +512,57 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 val svcList = if (svc.isEmpty()) "（无）" else svc.joinToString("\n") { it }
                 thinking.append("🔍 容器 ").append(key).append(" 系统：\n").append(osinfo.take(300)).append('\n')
                 _streamingReasoning.value = thinking.toString()
-                val sys = "你在 Linux 容器（键：" + key + "）里作为 Agnes 模式为用户操作文件与命令。\n" +
-                    "系统信息：\n" + osinfo.take(300) +
-                    "\n当前常驻服务：\n" + svcList +
-                    "\n用户请求：「" + q + "」\n" +
-                    "请只输出一段动作指令（第一行=动作，不要代码围栏/解释）：\n" +
-                    "  EXEC <shell命令>       执行一条即走命令（装包 apk add/apt-get、curl、查看等）\n" +
-                    "  SERVICE <shell命令>    启动常驻服务（http.server、监听端口等）\n" +
-                    "  STOP                   停止本容器所有常驻服务\n" +
-                    "  READ <路径>            读文件内容\n" +
-                    "  WRITE <路径>           写/改文件（路径在第一行，从第二行起是完整新内容）\n" +
-                    "  DELETE <路径>          删除文件/目录\n" +
-                    "  LS <路径>              列目录"
-                val out = try { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model,
-                    listOf(ChatMessage("system", sys), ChatMessage("user", "输出动作指令"))) } catch (e: Exception) { "" }
-                val raw = out.trim()
-                val first = raw.lineSequence().firstOrNull()?.trim() ?: ""
-                val action = first.substringBefore(' ').trim().uppercase()
-                val p1 = first.substringAfter(' ', "").trim()
-                val content = if (action == "WRITE") raw.lines().drop(1).joinToString("\n") else ""
-                _streamingReasoning.value = thinking.toString() + "⚙ 动作: " + action + " " + p1 + "\n"
-                when (action) {
-                    "EXEC" -> {
-                        if (p1.isBlank()) { conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = "没拿到要执行的命令。请更具体一点。", reasoning = thinking.toString())); return@launch }
-                        val result = withContext(Dispatchers.IO) { containerEngine.runCommandInContainer(key, p1, 180) }
-                        thinking.append(result.take(800)).append('\n')
-                        _streamingText.value = "在容器（$key）执行：\n\n```\n$p1\n```\n\n输出：\n```\n" + result.take(2000) + "\n```"
-                        conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = _streamingText.value, reasoning = thinking.toString()))
+                val done = ArrayList<String>()
+                for (round in 1..8) {
+                    val svcNow = containerEngine.runningServices(key)
+                    val svcNowList = if (svcNow.isEmpty()) "（无）" else svcNow.joinToString("\n") { it }
+                    val sys = "你在容器（$key）里做多步操作。系统：\n" + osinfo.take(250) +
+                        "\n用户请求：「" + q + "」\n已完成步骤：\n" + (if (done.isEmpty()) "（还没有）" else done.joinToString("\n")) +
+                        "\n当前常驻服务：\n" + svcNowList +
+                        "\n判断：若用户请求已全部完成，只输出 DONE；否则输出【下一步】的一个动作：\n" +
+                        "  EXEC <shell> / SERVICE <shell> / STOP / READ <路径> / WRITE <路径> / DELETE <路径> / LS <路径>\n" +
+                        "WRITE 的完整新内容从下一行开始。只输出 DONE 或 动作行（不要解释/围栏）。"
+                    val out = try { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model,
+                        listOf(ChatMessage("system", sys), ChatMessage("user", "输出下一步"))) } catch (e: Exception) { "" }
+                    val raw = out.trim()
+                    val first = raw.lineSequence().firstOrNull()?.trim() ?: ""
+                    _streamingReasoning.value = thinking.toString() + "步骤 " + round + ": " + first + "\n"
+                    if (first.startsWith("DONE", ignoreCase = true)) break
+                    val action = first.substringBefore(' ').trim().uppercase()
+                    val p1 = first.substringAfter(' ', "").trim()
+                    val content = if (action == "WRITE") raw.lines().drop(1).joinToString("\n") else ""
+                    var desc = ""
+                    var resText = ""
+                    when (action) {
+                        "EXEC" -> { if (p1.isBlank()) { done.add("EXEC (缺命令)"); break }
+                            resText = withContext(Dispatchers.IO) { containerEngine.runCommandInContainer(key, p1, 180) }; desc = "EXEC " + p1 }
+                        "SERVICE" -> { if (p1.isBlank()) { done.add("SERVICE (缺命令)"); break }
+                            val svcId = withContext(Dispatchers.IO) { containerEngine.startService(key, p1, q.take(16)) }
+                            resText = if (svcId.startsWith("!")) svcId else "已启动 " + svcId + "（" + p1 + "）"
+                            desc = "SERVICE " + p1 }
+                        "STOP" -> { resText = "停止 " + withContext(Dispatchers.IO) { containerEngine.stopServicesInContainer(key) } + " 个服务"; desc = "STOP" }
+                        "READ" -> { resText = withContext(Dispatchers.IO) { containerEngine.readContainerFile(key, p1) }; desc = "READ " + p1 }
+                        "DELETE" -> { resText = withContext(Dispatchers.IO) { containerEngine.deleteContainerFile(key, p1) }; desc = "DELETE " + p1 }
+                        "LS" -> { resText = withContext(Dispatchers.IO) { containerEngine.listContainerDir(key, p1) }; desc = "LS " + p1 }
+                        "WRITE" -> { if (p1.isBlank()) { done.add("WRITE (缺路径)"); break }
+                            resText = withContext(Dispatchers.IO) { containerEngine.writeContainerFile(key, p1, content) }; desc = "WRITE " + p1 }
+                        else -> { val cmd = if (p1.isNotBlank()) p1 else extractCommand(raw)
+                            if (cmd.isBlank()) { done.add("无法理解: " + raw.take(120)); break }
+                            resText = withContext(Dispatchers.IO) { containerEngine.runCommandInContainer(key, cmd, 180) }; desc = "EXEC " + cmd }
                     }
-                    "SERVICE" -> {
-                        val svcId = withContext(Dispatchers.IO) { containerEngine.startService(key, p1, q.take(16)) }
-                        val started = !svcId.startsWith("!")
-                        thinking.append(if (started) "▶ 启动服务 " + svcId + "\n" else "启动失败: " + svcId + "\n")
-                        val log = if (started) withContext(Dispatchers.IO) { containerEngine.serviceLog(svcId) } else ""
-                        _streamingText.value = (if (started) "已启动常驻服务：\n```\n$p1\n```\n服务：" + svcId + "\n\n日志：\n```\n" + (if (log.isBlank()) "（刚启动，暂无输出）" else log) + "\n```\n\n持续运行直到你停止或关 App。" else "启动失败：" + svcId)
-                        conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = _streamingText.value, reasoning = thinking.toString()))
-                    }
-                    "STOP" -> {
-                        val n = withContext(Dispatchers.IO) { containerEngine.stopServicesInContainer(key) }
-                        _streamingText.value = "已停止容器（$key）里 " + n + " 个常驻服务。"
-                        conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = _streamingText.value, reasoning = thinking.toString()))
-                    }
-                    "READ" -> {
-                        val t = withContext(Dispatchers.IO) { containerEngine.readContainerFile(key, p1) }
-                        _streamingText.value = "读容器（$key）文件 " + p1 + "：\n\n```\n" + t + "\n```"
-                        conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = _streamingText.value, reasoning = thinking.toString()))
-                    }
-                    "DELETE" -> {
-                        val t = withContext(Dispatchers.IO) { containerEngine.deleteContainerFile(key, p1) }
-                        _streamingText.value = "删除容器（$key）：\n" + t
-                        conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = _streamingText.value, reasoning = thinking.toString()))
-                    }
-                    "LS" -> {
-                        val t = withContext(Dispatchers.IO) { containerEngine.listContainerDir(key, p1) }
-                        _streamingText.value = "容器（$key）目录 " + p1 + "：\n\n```\n" + t + "\n```"
-                        conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = _streamingText.value, reasoning = thinking.toString()))
-                    }
-                    "WRITE" -> {
-                        if (p1.isBlank()) { conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = "没拿到要写入的路径。请说明要写哪个文件 + 内容。", reasoning = thinking.toString())); return@launch }
-                        val t = withContext(Dispatchers.IO) { containerEngine.writeContainerFile(key, p1, content) }
-                        _streamingText.value = "写容器（$key）文件：\n" + t
-                        conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = _streamingText.value, reasoning = thinking.toString()))
-                    }
-                    else -> {
-                        val cmd = if (p1.isNotBlank()) p1 else extractCommand(raw)
-                        if (cmd.isBlank()) { conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = "未能理解指令（模型输出：\n" + raw.take(400) + "）。请换种说法。", reasoning = thinking.toString())); return@launch }
-                        val result = withContext(Dispatchers.IO) { containerEngine.runCommandInContainer(key, cmd, 180) }
-                        _streamingText.value = "在容器（$key）执行：\n\n```\n$cmd\n```\n\n输出：\n```\n" + result.take(2000) + "\n```"
-                        conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = _streamingText.value, reasoning = thinking.toString()))
-                    }
+                    done.add(desc + " → " + resText.lineSequence().firstOrNull().orEmpty().take(120))
+                    thinking.append(desc).append(" → ").append(resText.take(500)).append('\n')
+                    _streamingText.value = "已执行 " + done.size + " 步：\n" + done.joinToString("\n")
                 }
+                val doneText = done.joinToString("\n")
+                val summary = try { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model, listOf(
+                    ChatMessage("system", "根据以下在容器里已执行的步骤，用两三句总结做了什么、是否成功、有何注意事项。只回总结。"),
+                    ChatMessage("user", doneText))) } catch (e: Exception) { null }
+                val full = "已在容器（$key）完成 " + done.size + " 步操作：\n" +
+                    (if (doneText.isBlank()) "（没有可执行的操作，请换个说法）" else doneText) +
+                    (if (summary != null && summary.isNotBlank()) "\n\n" + summary.trim() else "")
+                _streamingText.value = full
+                conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = full, reasoning = thinking.toString()))
             } catch (e: CancellationException) {
                 val partial = _streamingText.value
                 if (partial.isNotEmpty()) conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = partial, reasoning = thinking.toString()))

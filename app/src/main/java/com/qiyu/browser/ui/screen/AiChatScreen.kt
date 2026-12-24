@@ -243,13 +243,13 @@ fun AiChatScreen(
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                 }
             }
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surface)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.Bottom
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 DropdownMenu(expanded = showModePick, onDismissRequest = { showModePick = false }) {
                     DropdownMenuItem(text = { Text("AI 对话") }, onClick = { vm.setAiMode(0); showModePick = false })
                     DropdownMenuItem(text = { Text("联网搜索") }, onClick = { vm.setAiMode(1); showModePick = false })
@@ -308,13 +308,15 @@ fun AiChatScreen(
                             tint = if (aiCtKey != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
                     }
                 }
-                Spacer(Modifier.width(6.dp))
-                IconButton(onClick = { imagePicker.launch("image/*") }) {
-                    Icon(Icons.Default.Add, AppStrings.t("ai_attach_image"),
-                        Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
                 }
-                Spacer(Modifier.width(4.dp))
-                OutlinedTextField(
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { imagePicker.launch("image/*") }) {
+                        Icon(Icons.Default.Add, AppStrings.t("ai_attach_image"),
+                            Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    OutlinedTextField(
                     value = input,
                     onValueChange = { input = it },
                     modifier = Modifier.weight(1f),
@@ -337,6 +339,7 @@ fun AiChatScreen(
                         },
                         enabled = configured && (input.isNotBlank() || pendingImage != null)
                     ) { Icon(Icons.Default.Send, AppStrings.t("ai_send")) }
+                }
                 }
             }
         }
