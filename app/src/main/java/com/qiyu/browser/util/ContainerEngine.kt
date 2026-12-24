@@ -1033,14 +1033,14 @@ SSHCFG
         pb.redirectErrorStream(true)
         return try {
             val p = pb.start()
-            val buf = java.lang.StringBuilder()
+            val buf = StringBuilder()
             val lock = Any()
             val drain = Thread(Runnable {
                 runCatching {
                     val br = p.inputStream.bufferedReader()
                     while (true) {
                         val l = br.readLine() ?: break
-                        synchronized(lock) { if (buf.length() < 60000) buf.append(l).append('\n') }
+                        synchronized(lock) { if (buf.length < 60000) buf.append(l).append('\n') }
                     }
                 }
             })
