@@ -211,6 +211,9 @@ private fun ProviderDetailView(
     var highPeakHour by remember(pid) { mutableStateOf(existing?.highPeakHour?.takeIf { it >= 0 }?.toString() ?: "") }
     var lowPeakHour by remember(pid) { mutableStateOf(existing?.lowPeakHour?.takeIf { it >= 0 }?.toString() ?: "") }
     var currency by remember(pid) { mutableStateOf(existing?.currency ?: "$") }
+    var maxCtx by remember(pid) { mutableStateOf(existing?.maxContext ?: 0) }
+    var maxCtxMsg by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
     var showKey by remember { mutableStateOf(false) }
     var remoteModels by remember { mutableStateOf<List<String>?>(null) }
     var fetching by remember { mutableStateOf(false) }
@@ -262,6 +265,21 @@ private fun ProviderDetailView(
                 color = MaterialTheme.colorScheme.onSurface)
             Switch(checked = pid != -1L && activeId == pid, onCheckedChange = { if (it) onActivate(pid) },
                 enabled = pid != -1L)
+        }
+        if (pid > 0L) {
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("最大上下文：" + (if (maxCtx > 0) "$maxCtx tokens" else "未拉取") + (if (maxCtxMsg.isNotEmpty()) "（$maxCtxMsg)" else ""),
+                    Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface)
+                TextButton(onClick = {
+                    maxCtxMsg = "拉取中…"
+                    scope.launch {
+                        val r = viewModel.fetchProviderMaxContext(pid)
+                        if (r != null) { maxCtx = r; maxCtxMsg = "" } else maxCtxMsg = "拉取失败"
+                    }
+                }) { Text("拉取") }
+            }
         }
 
         Spacer(Modifier.height(16.dp))

@@ -132,6 +132,7 @@ class SettingsRepository(private val context: Context) {
                 put("highPeakHour", p.highPeakHour)
                 put("lowPeakHour", p.lowPeakHour)
                 put("currency", p.currency)
+                put("maxContext", p.maxContext)
             })
         }
         prefs.edit().putString("ai_providers", arr.toString()).apply()
@@ -144,7 +145,7 @@ class SettingsRepository(private val context: Context) {
                 val arr = JSONArray(raw)
                 return (0 until arr.length()).map { i ->
                     val o = arr.getJSONObject(i)
-                    ModelProvider(id = o.getLong("id"), name = o.getString("name"), baseUrl = o.optString("baseUrl"), apiKey = SecretsCrypto.decrypt(o.optString("apiKey")), model = o.optString("model"), builtin = o.optBoolean("builtin"), price = o.optDouble("price", 0.0), priceOut = o.optDouble("priceOut", 0.0), priceCache = o.optDouble("priceCache", 0.0), priceHigh = o.optDouble("priceHigh", 0.0), priceOutHigh = o.optDouble("priceOutHigh", 0.0), priceCacheHigh = o.optDouble("priceCacheHigh", 0.0), highPeakHour = o.optInt("highPeakHour", -1), lowPeakHour = o.optInt("lowPeakHour", -1), currency = o.optString("currency", "$"))
+                    ModelProvider(id = o.getLong("id"), name = o.getString("name"), baseUrl = o.optString("baseUrl"), apiKey = SecretsCrypto.decrypt(o.optString("apiKey")), model = o.optString("model"), builtin = o.optBoolean("builtin"), price = o.optDouble("price", 0.0), priceOut = o.optDouble("priceOut", 0.0), priceCache = o.optDouble("priceCache", 0.0), priceHigh = o.optDouble("priceHigh", 0.0), priceOutHigh = o.optDouble("priceOutHigh", 0.0), priceCacheHigh = o.optDouble("priceCacheHigh", 0.0), highPeakHour = o.optInt("highPeakHour", -1), lowPeakHour = o.optInt("lowPeakHour", -1), currency = o.optString("currency", "$"), maxContext = o.optInt("maxContext", 0))
                 }
             } catch (e: Exception) {
             }

@@ -1104,6 +1104,17 @@ SSHCFG
 
     fun stopService(id: String): Boolean = ContainerServiceRegistry.stop(id)
     fun stopServicesInContainer(key: String): Int = ContainerServiceRegistry.stopInContainer(key)
+
+    /** 按“服务 id 或命令里包含的关键词/端口”停服务：match 为空或 all=停本容器全部；否则停 id==match 或 command 包含 match 的。 */
+    fun stopServicesBy(key: String, match: String): Int {
+        val m = match.trim().ifEmpty { "" }
+        if (m.isEmpty() || m.equals("all", ignoreCase = true)) return ContainerServiceRegistry.stopInContainer(key)
+        val targets = ContainerServiceRegistry.list().filter { s ->
+            s.containerKey == key && (s.id == m || s.command.contains(m) || s.tag.contains(m))
+        }
+        targets.forEach { ContainerServiceRegistry.stop(it.id) }
+        return targets.size
+    }
     fun serviceLog(id: String): String = ContainerServiceRegistry.logTail(id)
     /** 某容器当前运行的常驻服务描述列表（供 AI/界面）。 */
     fun runningServices(key: String? = null): List<String> {

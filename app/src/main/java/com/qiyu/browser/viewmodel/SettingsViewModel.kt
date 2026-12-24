@@ -6,6 +6,7 @@ import com.qiyu.browser.NovaBrowserApp
 import com.qiyu.browser.model.BrowserConfig
 import com.qiyu.browser.model.ModelProvider
 import com.qiyu.browser.util.AppStrings
+import com.qiyu.browser.util.AiClient
 import kotlinx.coroutines.flow.StateFlow
 
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
@@ -76,5 +77,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun activateProvider(id: Long) {
         repo.setActiveProvider(id)
         repo.syncGlobalFromProvider(id)
+    }
+
+    /** 拉取某供应商模型的最大上下文（token），写入 provider；返回拉到的值，失败/未返回 null。 */
+    suspend fun fetchProviderMaxContext(pid: Long): Int? {
+        val p = repo.providers.value.find { it.id == pid } ?: return null
+        val r = AiClient.fetchModelMaxContext(p.baseUrl, p.apiKey, p.model)
+        if (r != null) repo.updateProvider(pid) { it.copy(maxContext = r) }
+        return r
     }
 }

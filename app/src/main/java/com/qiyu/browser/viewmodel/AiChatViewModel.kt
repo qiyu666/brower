@@ -227,7 +227,8 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                     append(paras.joinToString("\n"))
                 }
             }
-            val reqFinal = if (ctxReq.isNotBlank()) listOf(ChatMessage("system", ctxReq)) + req else req
+            val reqFinalRaw = if (ctxReq.isNotBlank()) listOf(ChatMessage("system", ctxReq)) + req else req
+            val reqFinal = compressMessages(reqFinalRaw, p)
             val reasoningBuilder = StringBuilder(ctxReq)
             var upTokens = 0; var ucTokens = 0; var utTokens = 0; var ucCached = 0
             try {
@@ -523,11 +524,19 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                         "\n用户请求：「" + q + "」\n已完成步骤：\n" + (if (done.isEmpty()) "（还没有）" else done.joinToString("\n")) +
                         "\n当前常驻服务：\n" + svcNowList +
                         "\n判断：若用户请求已全部完成，只输出 DONE；否则输出【下一步】的一个动作：\n" +
-                        "  EXEC <shell> / SERVICE <shell> / STOP / READ <路径> / WRITE <路径> / DELETE <路径> / LS <路径>\n" +
-                        "WRITE 的完整新内容从下一行开始。只输出 DONE 或 动作行（不要解释/围栏）。"
-                    val out = try { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model,
-                        listOf(ChatMessage("system", sys), ChatMessage("user", "输出下一步"))) } catch (e: Exception) { "" }
-                    val raw = out.trim()
+                        "  EXEC <shell命令>      执行一条即走命令（装包 apk add/apt-get、curl、mkdir、chmod 等）\n" +
+                        "  SERVICE <shell命令>   启动常驻服务（如 python3 -m http.server 端口）\n" +
+                        "  STOP <all|端口|服务id> 停止常驻服务（关闭某端口就写那个端口号；关闭全部写 all）\n" +
+                        "  READ <路径> / WRITE <路径> / DELETE <路径> / LS <路径>\n" +
+                        "示例：关闭 6690 → 输出「STOP 6690」；启动 5678 → 「SERVICE python3 -m http.server 5678」；美化/改某文件 → WRITE。<端口号必须从上面的“当前常驻服务”里找，不要瞎编。\n" +
+                        "WRITE 的完整新内容从下一行开始。只输出 DONE 或 一行动作（不要解释/围栏，别回空）。"
+                    var raw = try { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model,
+                        listOf(ChatMessage("system", sys), ChatMessage("user", "输出下一步"))) } catch (e: Exception) { "" }.trim()
+                    if (raw.isBlank()) {
+                        raw = try { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model,
+                            listOf(ChatMessage("system", sys + "\n（重要：必须输出一行动作，格式如「EXEC <命令>」「STOP <端口>」「SERVICE <命令>」「DONE」，不要回空、不要解释。）"),
+                                ChatMessage("user", "输出下一步"))) } catch (e: Exception) { "" }.trim()
+                    }
                     val first = raw.lineSequence().firstOrNull()?.trim() ?: ""
                     _streamingReasoning.value = thinking.toString() + "步骤 " + round + ": " + first + "\n"
                     if (first.startsWith("DONE", ignoreCase = true)) break
@@ -543,14 +552,14 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                             val svcId = withContext(Dispatchers.IO) { containerEngine.startService(key, p1, q.take(16)) }
                             resText = if (svcId.startsWith("!")) svcId else "已启动 " + svcId + "（" + p1 + "）"
                             desc = "SERVICE " + p1 }
-                        "STOP" -> { resText = "停止 " + withContext(Dispatchers.IO) { containerEngine.stopServicesInContainer(key) } + " 个服务"; desc = "STOP" }
+                        "STOP" -> { resText = "停止 " + withContext(Dispatchers.IO) { containerEngine.stopServicesBy(key, p1) } + " 个服务（" + (p1.ifBlank { "all" }) + "）"; desc = "STOP " + (p1.ifBlank { "all" }) }
                         "READ" -> { resText = withContext(Dispatchers.IO) { containerEngine.readContainerFile(key, p1) }; desc = "READ " + p1 }
                         "DELETE" -> { resText = withContext(Dispatchers.IO) { containerEngine.deleteContainerFile(key, p1) }; desc = "DELETE " + p1 }
                         "LS" -> { resText = withContext(Dispatchers.IO) { containerEngine.listContainerDir(key, p1) }; desc = "LS " + p1 }
                         "WRITE" -> { if (p1.isBlank()) { done.add("WRITE (缺路径)"); break }
                             resText = withContext(Dispatchers.IO) { containerEngine.writeContainerFile(key, p1, content) }; desc = "WRITE " + p1 }
                         else -> { val cmd = if (p1.isNotBlank()) p1 else extractCommand(raw)
-                            if (cmd.isBlank()) { done.add("无法理解: " + raw.take(120)); break }
+                            if (cmd.isBlank()) { done.add("没理解你要的操作（模型未给出有效动作）。请说清：关闭哪个端口？启动什么？改哪个文件？（模型输出：" + raw.take(120) + "）"); break }
                             resText = withContext(Dispatchers.IO) { containerEngine.runCommandInContainer(key, cmd, 180) }; desc = "EXEC " + cmd }
                     }
                     done.add(desc + " → " + resText.lineSequence().firstOrNull().orEmpty().take(120))
@@ -578,6 +587,33 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 _streamingReasoning.value = ""
             }
         }
+    }
+
+    /** 粗略估算 token 数（CJK≈1/字，ASCII≈4字/token）。 */
+    private fun estimateTokens(s: String): Int {
+        var cjk = 0; var other = 0
+        for (ch in s) if (ch.code > 127) cjk++ else other++
+        return cjk + other / 4 + 4
+    }
+    private fun estimateMsgTokens(msgs: List<ChatMessage>): Int =
+        msgs.sumOf { 8 + estimateTokens(it.content) + estimateTokens(it.reasoning ?: "") }
+
+    /** 上下文 > 模型最大上下文的 90%（默认 32k）时，摘要较早消息、保留最近几条，避免 token 溢出。 */
+    private suspend fun compressMessages(msgs: List<ChatMessage>, p: ModelProvider): List<ChatMessage> {
+        val maxCtx = if (p.maxContext > 0) p.maxContext else 32768
+        if (estimateMsgTokens(msgs) <= maxCtx * 0.9) return msgs
+        val sys = msgs.filter { it.role == "system" }
+        val rest = msgs.filter { it.role != "system" }
+        if (rest.size <= 4) return msgs
+        val oldText = rest.dropLast(4).joinToString("\n") { it.role + ": " + it.content }.take(8000)
+        val summary = try { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model, listOf(
+            ChatMessage("system", "把下面的对话历史压缩成尽量短的要点（保留：用户意图/已完成的操作与路径/关键数据/待办）。只回要点。"),
+            ChatMessage("user", oldText))) } catch (e: Exception) { "" }
+        val out = ArrayList<ChatMessage>()
+        out.addAll(sys)
+        out.add(ChatMessage("system", "（较早对话已压缩）" + (if (summary.isNotBlank()) summary else oldText.take(600))))
+        out.addAll(rest.takeLast(4))
+        return out
     }
 
     /** 从模型输出里提取一条 shell 命令（优先第一个代码围栏，否则第一行非空文本）。 */

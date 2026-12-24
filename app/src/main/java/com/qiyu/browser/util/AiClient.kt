@@ -36,6 +36,36 @@ object AiClient {
             }
         }
 
+    /** 拉取某模型的最大上下文（token）：GET /models，读目标模型 id 的 context_length/context_window/max_context/max_input_tokens；找不到返回 null。 */
+    suspend fun fetchModelMaxContext(baseUrl: String, apiKey: String, model: String): Int? =
+        withContext(Dispatchers.IO) {
+            val conn = URL(normalize(baseUrl) + "/models").openConnection() as HttpURLConnection
+            conn.connectTimeout = 15_000; conn.readTimeout = 20_000
+            conn.requestMethod = "GET"
+            conn.setRequestProperty("Authorization", "Bearer " + apiKey.trim())
+            conn.setRequestProperty("Accept", "application/json")
+            try {
+                if (conn.responseCode != 200) return@withContext null
+                val json = JSONObject(conn.inputStream.bufferedReader().readText())
+                val arr = json.optJSONArray("data") ?: JSONArray()
+                val fields = arrayOf("context_length", "context_window", "max_context", "max_input_tokens", "max_tokens")
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id", "")
+                    val m = o.optString("model", id)
+                    val hit = (id == model || m == model || (model.isNotEmpty() && (id.contains(model) || m.contains(model))))
+                    if (hit) { for (f in fields) { val v = o.optInt(f, 0); if (v > 0) return@withContext v } }
+                }
+                // 兑底：目标模型没列出但其它模型带 context 字段 → 取第一个
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    for (f in fields) { val v = o.optInt(f, 0); if (v > 0) return@withContext v }
+                }
+                null
+            } catch (e: Exception) { null }
+            finally { conn.disconnect() }
+        }
+
     /** 流式对话：逐块回调 [onDelta]（正文）+ [onReasoning]（思考过程），返回全文；取消时抛 CancellationException。 */
     suspend fun streamChat(
         baseUrl: String,

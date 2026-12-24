@@ -16,5 +16,6 @@ data class ModelProvider(
     val priceCacheHigh: Double = 0.0,   // 高峰期 缓存命中价
     val highPeakHour: Int = -1,         // 高峰起时（0-23，本地时）；<0 表示不计高峰
     val lowPeakHour: Int = -1,          // 空闲起时（0-23，本地时）；<0 表示不计
-    val currency: String = "$"
+    val currency: String = "$",
+    val maxContext: Int = 0        // 模型最大上下文（token）；0=未知（压缩时用默认值）
 )
