@@ -103,7 +103,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         scope.launch {
             _currentId.flatMapLatest { cid ->
                 val base: Flow<List<AiMessage>> = if (cid == null) emptyFlow() else conv.observeMessages(cid)
-                base.map { list -> list.map { ChatMessage(it.role, it.content, it.image, it.reasoning, it.sources) } }
+                base.map { list -> list.map { ChatMessage(it.role, it.content, it.image, it.reasoning, it.sources, it.id) } }
             }.collect { _messages.value = it }
         }
         scope.launch {
@@ -504,19 +504,22 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
             val cid = _currentId.value ?: newId().also { _currentId.value = it }
             conv.addMessage(AiMessage(conversationId = cid, role = "user", content = q, image = image))
             val thinking = StringBuilder()
+            // 对话历史（保持连贯：让模型知道之前干了什么、文件在哪）
+            val history = conv.getMessages(cid).dropLast(1).takeLast(5).joinToString("\n") { it.role + ": " + it.content.take(200) }
             try {
                 val osinfo = withContext(Dispatchers.IO) {
                     containerEngine.runCommandInContainer(key, "cat /etc/os-release 2>/dev/null; cat /etc/alpine-release 2>/dev/null; echo ---; uname -m", 30)
                 }
                 val svc = containerEngine.runningServices(key)
                 val svcList = if (svc.isEmpty()) "（无）" else svc.joinToString("\n") { it }
-                thinking.append("🔍 容器 ").append(key).append(" 系统：\n").append(osinfo.take(300)).append('\n')
+                thinking.append("⚙ 容器 ").append(key).append(" 系统：\n").append(osinfo.take(300)).append('\n')
                 _streamingReasoning.value = thinking.toString()
                 val done = ArrayList<String>()
                 for (round in 1..8) {
                     val svcNow = containerEngine.runningServices(key)
                     val svcNowList = if (svcNow.isEmpty()) "（无）" else svcNow.joinToString("\n") { it }
                     val sys = "你在容器（$key）里做多步操作。系统：\n" + osinfo.take(250) +
+                        "\n之前的对话（保持连贯，以用户最新说法为准）：\n" + (if (history.isBlank()) "（无）" else history) +
                         "\n用户请求：「" + q + "」\n已完成步骤：\n" + (if (done.isEmpty()) "（还没有）" else done.joinToString("\n")) +
                         "\n当前常驻服务：\n" + svcNowList +
                         "\n判断：若用户请求已全部完成，只输出 DONE；否则输出【下一步】的一个动作：\n" +
