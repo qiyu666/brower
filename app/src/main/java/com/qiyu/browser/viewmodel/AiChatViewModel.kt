@@ -405,8 +405,8 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                     "\n用户的请求：「" + q + "」\n" +
                     "请只输出一条要执行的 shell 命令（Alpine 装包用 `apk add`；Debian/Ubuntu 用 `apt-get update && apt-get install -y`；也可 curl/git/运行脚本）。\n" +
                     "【格式】第一行就是命令本身（不要代码围栏、不要解释、不要多余文字）。"
-                val cmdRaw = runCatching { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model,
-                    listOf(ChatMessage("system", cmdSys), ChatMessage("user", "生成命令"))) }.getOrDefault("")
+                val cmdRaw = try { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model,
+                    listOf(ChatMessage("system", cmdSys), ChatMessage("user", "生成命令"))) } catch (e: Exception) { "" }
                 val cmd = extractCommand(cmdRaw)
                 if (cmd.isBlank()) {
                     val msg = "未能从你的请求生成可执行命令。请换种说法（如「安装 X」「curl 某地址」）。原始模型输出：\n" + cmdRaw.take(400)
@@ -419,12 +419,9 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 val result = withContext(Dispatchers.IO) { containerEngine.runCommandInContainer(key, cmd, 180) }
                 thinking.append(result.take(800)).append('\n')
                 // 4. 一句总结（失败就跳过）
-                val summary = runCatching {
-                    AiClient.chatOnce(p.baseUrl, p.apiKey, p.model, listOf(
-                        ChatMessage("system", "根据命令与输出，用一句话说明刚在容器里做了什么、是否成功；若失败指出可能原因。只回一句。"),
-                        ChatMessage("user", "命令：$cmd\n输出：" + result)
-                    )).getOrDefault("")
-                }.getOrNull()
+                val summary = try { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model, listOf(
+                    ChatMessage("system", "根据命令与输出，用一句话说明刚在容器里做了什么、是否成功；若失败指出可能原因。只回一句。"),
+                    ChatMessage("user", "命令：$cmd\n输出：" + result))) } catch (e: Exception) { null }
                 val full = "已在你连接的容器（$key）里执行：\n\n```\n$cmd\n```\n\n执行结果：\n```\n" +
                     result.take(2000) + "\n```\n" + (if (isNullOrBlank(summary)) "" else "\n" + summary.trim())
                 _streamingText.value = full
