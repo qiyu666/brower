@@ -422,8 +422,9 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 val summary = try { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model, listOf(
                     ChatMessage("system", "根据命令与输出，用一句话说明刚在容器里做了什么、是否成功；若失败指出可能原因。只回一句。"),
                     ChatMessage("user", "命令：$cmd\n输出：" + result))) } catch (e: Exception) { null }
+                val sumPart = if (summary != null && summary.isNotBlank()) "\n" + summary.trim() else ""
                 val full = "已在你连接的容器（$key）里执行：\n\n```\n$cmd\n```\n\n执行结果：\n```\n" +
-                    result.take(2000) + "\n```\n" + (if (isNullOrBlank(summary)) "" else "\n" + summary.trim())
+                    result.take(2000) + "\n```\n" + sumPart
                 _streamingText.value = full
                 conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = full, reasoning = thinking.toString()))
             } catch (e: CancellationException) {
