@@ -1035,16 +1035,26 @@ SSHCFG
             val p = pb.start()
             val buf = java.lang.StringBuilder()
             val lock = Any()
-            val drain = Thread {
-                runCatching { p.inputStream.bufferedReader().use { ins -> while (true) { val l = ins.readLine() ?: break; synchronized(lock) { if (buf.length() < 60000) buf.append(l).append("\n") } } } }
+            val drain = Thread(Runnable {
+                runCatching {
+                    val br = p.inputStream.bufferedReader()
+                    while (true) {
+                        val l = br.readLine() ?: break
+                        synchronized(lock) { if (buf.length() < 60000) buf.append(l).append('\n') }
+                    }
+                }
+            })
             drain.start()
-            val done = p.waitFor(timeoutSec.toLong(), java.util.concurrent.TimeUnit.SECONDS)
-            if (!done) { p.destroyForcibly(); drain.join(1500); return "（命令超时 " + timeoutSec + "s，已中止）\n" + buf.toString().take(2000) }
+            val timedOut = !p.waitFor(timeoutSec.toLong(), java.util.concurrent.TimeUnit.SECONDS)
+            if (timedOut) p.destroyForcibly()
             drain.join(2000)
-            val code = p.exitValue()
-            val out = buf.toString()
-            val tail = if (out.length > 6000) out.substring(out.length - 4000) else out
-            "[exit " + code + "]\n" + (if (tail.isBlank()) "(无输出)" else tail)
+            synchronized(lock) {
+                val out = buf.toString()
+                val code = p.exitValue()
+                val head = if (timedOut) "（命令超时 " + timeoutSec + "s，已中止）\n" else ""
+                val tail = if (out.length > 6000) out.substring(out.length - 4000) else out
+                head + "[exit " + code + "]\n" + (if (tail.isBlank()) "(无输出)" else tail)
+            }
         } catch (e: Exception) { "!执行失败: " + (e.message ?: e.javaClass.simpleName) }
     }
 
