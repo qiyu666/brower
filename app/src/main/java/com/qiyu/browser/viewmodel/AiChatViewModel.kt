@@ -553,6 +553,41 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         msgs.addAll(keep)
     }
 
+    /** 从模型文本里解析 [TOOL] 行 → (工具名, 参数json)。没有则空。 */
+    private fun parseToolCalls(resp: String): List<Pair<String, String>> {
+        val out = ArrayList<Pair<String, String>>()
+        for (line in resp.lineSequence()) {
+            val i = line.indexOf("[TOOL]")
+            if (i < 0) continue
+            val rest = line.substring(i + 6).trim()
+            if (rest.isEmpty()) continue
+            val sp = rest.indexOf(' ')
+            val name = (if (sp > 0) rest.substring(0, sp) else rest).trim()
+            val argStart = rest.indexOf('{')
+            val args = if (argStart >= 0) rest.substring(argStart).trim() else "{}"
+            out.add(name to args)
+            if (out.size >= 5) break
+        }
+        return out
+    }
+
+    /** 按名+json 参数在容器里执行一个工具。 */
+    private suspend fun execToolByName(key: String, name: String, argsJson: String): String {
+        val a = runCatching { JSONObject(argsJson) }.getOrDefault(JSONObject())
+        return withContext(Dispatchers.IO) {
+            when (name) {
+                "shell" -> containerEngine.runCommandInContainer(key, a.optString("command"), 180)
+                "read_file" -> containerEngine.readContainerFile(key, a.optString("path"))
+                "write_file" -> { val pp = a.optString("path"); containerEngine.writeContainerFile(key, if (pp.startsWith("/")) pp else "workspace/" + pp, a.optString("content")) }
+                "delete_file" -> containerEngine.deleteContainerFile(key, a.optString("path"))
+                "list_dir" -> containerEngine.listContainerDir(key, a.optString("path").ifBlank { "workspace" })
+                "start_service" -> { val id = containerEngine.startService(key, a.optString("command"), "svc"); if (id.startsWith("!")) id else "已启动 " + id + "（" + a.optString("command") + "）" }
+                "stop_service" -> "停止 " + containerEngine.stopServicesBy(key, a.optString("target")) + " 个服务"
+                else -> "未知工具: " + name
+            }
+        }
+    }
+
     /** Agnes 模式：在选定容器里，把用户的话翻译成 文件/命令 动作（EXEC/SERVICE/STOP/READ/WRITE/DELETE/LS）并实际执行。 */
     private fun askAgnes(key: String, q: String, image: String?) {
         val p = effectiveProvider() ?: run { _error.value = "未配置 AI 提供商"; return }
@@ -574,42 +609,46 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 thinking.append("⚙ 容器 ").append(key).append("：").append(osinfo.lineSequence().firstOrNull().orEmpty()).append('\n')
                 _streamingReasoning.value = thinking.toString()
                 withContext(Dispatchers.IO) { containerEngine.ensureWorkDir(key) }
-                val tools = containerTools()
                 val wd = containerEngine.workDir()
-                val sys = "你是本浏览器的容器操作助手，工作在容器「$key」。你的【工作目录是 " + wd + "】：你创建/交付的文件默认写到工作目录（相对路径就落在 " + wd + " 下）；读取/查看可访问容器内任意路径（不限于工作目录）。用工具完成用户请求：shell(执行命令)/read_file/write_file(整份内容，相对路径=工作目录)/delete_file/list_dir/start_service(起常驻服务)/stop_service(停服务，target=端口或服务id或all)。需要时可连续调用多个工具；全部完成后用一句中文总结（不再调工具，并说明交付文件在工作目录的哪个位置）。" +
-                    (if (history.isNotBlank()) "\n之前的对话（供参考，以最新说法为准）：\n" + history.take(300) else "")
-                val msgs = ArrayList<JSONObject>()
-                msgs.add(JSONObject().put("role", "system").put("content", sys))
-                msgs.add(JSONObject().put("role", "user").put("content", q))
+                val sys = "你是容器操作助手，在容器「$key」里为用户操作。你的【工作目录是 " + wd + "】：交付/创建的文件默认写这里（相对路径落这里）；读/查看可访问容器内任意路径（不限工作目录）。\n" +
+                    "你有这些工具，需要时【每行一个】调用（格式：[TOOL] 工具名 {参数json}，可一次多行、分多轮）：\n" +
+                    "  [TOOL] shell {\"command\":\"apk add git\"}   执行命令\n" +
+                    "  [TOOL] write_file {\"path\":\"site/index.html\",\"content\":\"完整内容\"}   写/改文件（相对=工作目录）\n" +
+                    "  [TOOL] read_file {\"path\":\"/etc/hosts\"}    [TOOL] list_dir {\"path\":\"\"}（空=列工作目录）\n" +
+                    "  [TOOL] delete_file {\"path\":\"...\"}    [TOOL] start_service {\"command\":\"python3 -m http.server 6580\"}    [TOOL] stop_service {\"target\":\"6580\" 或 all}\n" +
+                    "全部完成后，不再写 [TOOL]，直接用一句中文总结（说明交付文件在工作目录哪个位置）。" +
+                    (if (history.isNotBlank()) "\n之前对话（供参考，以最新说法为准）：\n" + history.take(300) else "")
+                val amsgs = ArrayList<ChatMessage>()
+                amsgs.add(ChatMessage("system", sys))
+                amsgs.add(ChatMessage("user", q))
                 var finalAnswer = ""
                 var usedTools = 0
-                for (round in 1..12) {
-                    var rr = try { AiClient.chatWithTools(p.baseUrl, p.apiKey, p.model, msgs, tools) } catch (e: Exception) { AiClient.LlmResult("", emptyList()) }
-                    if (rr.content.isBlank() && rr.toolCalls.isEmpty()) {
-                        rr = try { AiClient.chatWithTools(p.baseUrl, p.apiKey, p.model, msgs, tools) } catch (e: Exception) { AiClient.LlmResult("", emptyList()) }
+                for (round in 1..10) {
+                    var resp = try { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model, amsgs) } catch (e: Exception) { "" }.trim()
+                    var calls = parseToolCalls(resp)
+                    if (calls.isEmpty() && resp.isBlank()) {
+                        resp = try { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model, amsgs + ChatMessage("user", "请务必输出一行 [TOOL] ... 或一句中文总结，不要留空。")) } catch (e: Exception) { "" }.trim()
+                        calls = parseToolCalls(resp)
                     }
-                    if (rr.toolCalls.isEmpty()) {
-                        finalAnswer = rr.content.trim()
-                        if (finalAnswer.isEmpty() && usedTools == 0) finalAnswer = "模型没有给出有效动作或回答（可能 API 无响应/模型拒绝/上下文超限）。可换个更强的模型或换个说法。"
+                    if (calls.isEmpty()) {
+                        finalAnswer = resp.trim()
+                        if (finalAnswer.isEmpty() && usedTools == 0) finalAnswer = "模型没有给出有效动作/回答（该模型可能太弱或不支持，可换更强模型或换个说法）。"
                         break
                     }
-                    val tcs = JSONArray()
-                    for (c in rr.toolCalls) {
-                        tcs.put(JSONObject().put("id", c.id).put("type", "function").put("function", JSONObject().put("name", c.name).put("arguments", c.argsJson)))
-                        thinking.append("⚙ ").append(c.name).append(' ').append(c.argsJson.take(120)).append('\n')
+                    amsgs.add(ChatMessage("assistant", resp))
+                    val results = StringBuilder()
+                    for ((name, args) in calls) {
+                        val out = execToolByName(key, name, args)
+                        usedTools++
+                        thinking.append("⚙ ").append(name).append(" ").append(args.take(100)).append("\n   → ").append(out.take(200)).append('\n')
+                        results.append("[").append(name).append("] ").append(out.take(3000)).append('\n')
                     }
                     _streamingReasoning.value = thinking.toString()
-                    msgs.add(JSONObject().put("role", "assistant").put("content", rr.content.ifEmpty { "" }).put("tool_calls", tcs))
-                    for (c in rr.toolCalls) {
-                        val out = execTool(key, c)
-                        usedTools++
-                        thinking.append("   → ").append(out.take(300)).append('\n')
-                        msgs.add(JSONObject().put("role", "tool").put("tool_call_id", c.id).put("name", c.name).put("content", out.take(6000)))
-                    }
-                    _streamingText.value = "已执行 " + usedTools + " 步工具调用（继续中…）"
-                    if (agentTokens(msgs) > maxContextOf(p) * 0.9) trimAgentMsgs(msgs)
+                    _streamingText.value = "已执行 " + usedTools + " 步（继续中…）"
+                    amsgs.add(ChatMessage("user", "工具结果：\n" + results + "\n（若任务已完成，下一步直接给中文总结，不要再写 [TOOL]）"))
+                    if (amsgs.size > 20) { val keep = amsgs.first(); val recent = amsgs.takeLast(6); amsgs.clear(); amsgs.add(keep); amsgs.addAll(recent) }
                 }
-                val full = finalAnswer.ifBlank { "已完成 " + usedTools + " 步容器操作。" }
+                val full = finalAnswer.ifBlank { "已完成 " + usedTools + " 步容器操作（交付文件见工作目录 " + wd + "）。" }
                 _streamingText.value = full
                 conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = full, reasoning = thinking.toString()))
             } catch (e: CancellationException) {
