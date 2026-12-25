@@ -203,7 +203,8 @@ object AiClient {
             if (conn.responseCode != 200) throw IOException("HTTP " + conn.responseCode)
             val json = JSONObject(conn.inputStream.bufferedReader().readText())
             val msg = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message") ?: JSONObject()
-            val content = if (msg.isNull("content")) "" else (msg.optString("content", "").ifEmpty { "" }.if { it == "null" } "")
+            val rawC = if (msg.isNull("content")) "" else msg.optString("content", "")
+            val content = if (rawC == "null") "" else rawC
             val calls = ArrayList<ToolCall>()
             val tcs = msg.optJSONArray("tool_calls")
             if (tcs != null) for (i in 0 until tcs.length()) {
