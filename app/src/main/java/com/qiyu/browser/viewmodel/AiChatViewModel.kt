@@ -505,7 +505,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         return listOf(
             t("shell", "在容器里执行一条 shell 命令并返回输出（装包 apk add/apt-get、curl、mkdir 等）", "command" to "要执行的命令"),
             t("read_file", "读容器内文件内容", "path" to "容器内路径（如 /etc/hosts）"),
-            t("write_file", "写/改容器内文件（提供完整内容）", "path" to "路径", "content" to "完整文件内容"),
+            t("write_file", "写/改容器内文件（提供完整内容）", "path" to "路径（相对路径=工作目录 /workspace；绝对路径=指定位置）", "content" to "完整文件内容"),
             t("delete_file", "删除容器内文件/目录", "path" to "路径"),
             t("list_dir", "列容器内目录内容", "path" to "目录路径（默认 /）"),
             t("start_service", "启动一个常驻后台服务（App 持有，持续运行）", "command" to "启动命令（如 python3 -m http.server 6580）"),
@@ -520,7 +520,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
             when (c.name) {
                 "shell" -> containerEngine.runCommandInContainer(key, a.optString("command"), 180)
                 "read_file" -> containerEngine.readContainerFile(key, a.optString("path"))
-                "write_file" -> containerEngine.writeContainerFile(key, a.optString("path"), a.optString("content"))
+                "write_file" -> { val pp = a.optString("path"); containerEngine.writeContainerFile(key, if (pp.startsWith("/")) pp else "workspace/" + pp, a.optString("content")) }
                 "delete_file" -> containerEngine.deleteContainerFile(key, a.optString("path"))
                 "list_dir" -> containerEngine.listContainerDir(key, a.optString("path").ifBlank { "/" })
                 "start_service" -> { val id = containerEngine.startService(key, a.optString("command"), a.optString("tag").ifBlank { "svc" }); if (id.startsWith("!")) id else "已启动 " + id + "（" + a.optString("command") + "）" }
@@ -573,8 +573,10 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 thinking.append("⚙ 容器 ").append(key).append("：").append(osinfo.lineSequence().firstOrNull().orEmpty()).append('\n')
                 _streamingReasoning.value = thinking.toString()
+                withContext(Dispatchers.IO) { containerEngine.ensureWorkDir(key) }
                 val tools = containerTools()
-                val sys = "你是本浏览器的容器操作助手，工作在容器「$key」。用工具完成用户请求：shell(执行命令)/read_file/write_file(整份内容)/delete_file/list_dir/start_service(起常驻服务)/stop_service(停服务，target=端口或服务id或all)。需要时可连续调用多个工具；全部完成后用一句中文总结（不再调工具）。端口/路径以用户说的为准，可先 list_dir/read_file 看清再动手。" +
+                val wd = containerEngine.workDir()
+                val sys = "你是本浏览器的容器操作助手，工作在容器「$key」。你的【工作目录是 " + wd + "】：你创建/交付的文件默认写到工作目录（相对路径就落在 " + wd + " 下）；读取/查看可访问容器内任意路径（不限于工作目录）。用工具完成用户请求：shell(执行命令)/read_file/write_file(整份内容，相对路径=工作目录)/delete_file/list_dir/start_service(起常驻服务)/stop_service(停服务，target=端口或服务id或all)。需要时可连续调用多个工具；全部完成后用一句中文总结（不再调工具，并说明交付文件在工作目录的哪个位置）。" +
                     (if (history.isNotBlank()) "\n之前的对话（供参考，以最新说法为准）：\n" + history.take(300) else "")
                 val msgs = ArrayList<JSONObject>()
                 msgs.add(JSONObject().put("role", "system").put("content", sys))

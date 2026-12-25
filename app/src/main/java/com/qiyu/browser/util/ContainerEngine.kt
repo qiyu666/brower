@@ -1001,6 +1001,12 @@ SSHCFG
         return out
     }
 
+    /** AI 工作目录（容器内路径）：AI 交付/创建的文件默认落这里。 */
+    fun workDir(): String = "/workspace"
+
+    /** 确保容器工作目录存在（宿主上就是 rootfsDir/key/workspace）。 */
+    fun ensureWorkDir(key: String) { File(rootfsDir(key), "workspace").mkdirs() }
+
     /**
      * 在容器内非交互执行一条 shell 命令并捕获输出（供 AI 等调用）。同 ptyCommand 的 provisioning（ca/DNS/apt/root 伪装）。
      * 返回带 [exit N] 的输出（超 6000 字符只保留尾部）；proot/容器不可用时返回 "!..." 提示。
