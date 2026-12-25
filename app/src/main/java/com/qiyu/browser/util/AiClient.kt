@@ -36,36 +36,6 @@ object AiClient {
             }
         }
 
-    /** 拉取某模型的最大上下文（token）：GET /models，读目标模型 id 的 context_length/context_window/max_context/max_input_tokens；找不到返回 null。 */
-    suspend fun fetchModelMaxContext(baseUrl: String, apiKey: String, model: String): Int? =
-        withContext(Dispatchers.IO) {
-            val conn = URL(normalize(baseUrl) + "/models").openConnection() as HttpURLConnection
-            conn.connectTimeout = 15_000; conn.readTimeout = 20_000
-            conn.requestMethod = "GET"
-            conn.setRequestProperty("Authorization", "Bearer " + apiKey.trim())
-            conn.setRequestProperty("Accept", "application/json")
-            try {
-                if (conn.responseCode != 200) return@withContext null
-                val json = JSONObject(conn.inputStream.bufferedReader().readText())
-                val arr = json.optJSONArray("data") ?: JSONArray()
-                val fields = arrayOf("context_length", "context_window", "max_context", "max_input_tokens", "max_tokens")
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val id = o.optString("id", "")
-                    val m = o.optString("model", id)
-                    val hit = (id == model || m == model || (model.isNotEmpty() && (id.contains(model) || m.contains(model))))
-                    if (hit) { for (f in fields) { val v = o.optInt(f, 0); if (v > 0) return@withContext v } }
-                }
-                // 兑底：目标模型没列出但其它模型带 context 字段 → 取第一个
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    for (f in fields) { val v = o.optInt(f, 0); if (v > 0) return@withContext v }
-                }
-                null
-            } catch (e: Exception) { null }
-            finally { conn.disconnect() }
-        }
-
     /** 流式对话：逐块回调 [onDelta]（正文）+ [onReasoning]（思考过程），返回全文；取消时抛 CancellationException。 */
     suspend fun streamChat(
         baseUrl: String,
@@ -181,41 +151,6 @@ object AiClient {
                 json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content", "") ?: ""
             } finally { conn.disconnect() }
         }
-
-    /** 工具调用（OpenAI 兼容 tools / tool_calls）。 */
-    data class ToolCall(val id: String, val name: String, val argsJson: String)
-    data class LlmResult(val content: String, val toolCalls: List<ToolCall>)
-
-    /** 非流式对话 + 工具调用（OpenAI 兼容）。[messages] 为原始 JSON（可含 assistant 的 tool_calls、role=tool 的结果）；[tools] 为空则退化为普通对话。 */
-    suspend fun chatWithTools(
-        baseUrl: String, apiKey: String, model: String,
-        messages: List<JSONObject>, tools: List<JSONObject>,
-        timeoutMs: Int = 120_000
-    ): LlmResult = withContext(Dispatchers.IO) {
-        val conn = URL(normalize(baseUrl) + "/chat/completions").openConnection() as HttpURLConnection
-        conn.connectTimeout = 15_000; conn.readTimeout = timeoutMs
-        conn.requestMethod = "POST"; conn.doOutput = true
-        conn.setRequestProperty("Authorization", "Bearer " + apiKey.trim())
-        conn.setRequestProperty("Content-Type", "application/json")
-        val body = JSONObject().put("model", model).put("stream", false).put("messages", JSONArray(messages))
-        if (tools.isNotEmpty()) body.put("tools", JSONArray(tools))
-        try {
-            if (conn.responseCode != 200) throw IOException("HTTP " + conn.responseCode)
-            val json = JSONObject(conn.inputStream.bufferedReader().readText())
-            val msg = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message") ?: JSONObject()
-            val rawC = if (msg.isNull("content")) "" else msg.optString("content", "")
-            val content = if (rawC == "null") "" else rawC
-            val calls = ArrayList<ToolCall>()
-            val tcs = msg.optJSONArray("tool_calls")
-            if (tcs != null) for (i in 0 until tcs.length()) {
-                val o = tcs.optJSONObject(i) ?: continue
-                val fn = o.optJSONObject("function")
-                calls.add(ToolCall(o.optString("id", ""), fn?.optString("name", "") ?: "", fn?.optString("arguments", "") ?: ""))
-            }
-            LlmResult(content, calls)
-        } catch (e: Exception) { LlmResult("", emptyList()) }
-        finally { conn.disconnect() }
-    }
 
     fun presetModels(baseUrl: String): List<String> {
         val u = baseUrl.lowercase()

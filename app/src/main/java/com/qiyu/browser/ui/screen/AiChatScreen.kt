@@ -83,11 +83,6 @@ fun AiChatScreen(
     val activeProviderId by vm.activeProviderId.collectAsStateWithLifecycle()
     val searching by vm.searching.collectAsStateWithLifecycle()
     val searchMode by vm.searchMode.collectAsStateWithLifecycle()
-    val aiCtKey by vm.aiContainerKey.collectAsStateWithLifecycle()
-    var showCtPick by remember { mutableStateOf(false) }
-    val containerExecOn = vm.isContainerExecEnabled()
-    val agenticMode by vm.agenticMode.collectAsStateWithLifecycle()
-    var showModePick by remember { mutableStateOf(false) }
     val configured = vm.isConfigured()
     var input by remember { mutableStateOf("") }
     var showList by remember { mutableStateOf(false) }
@@ -187,7 +182,7 @@ fun AiChatScreen(
                             contentPadding = PaddingValues(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            items(count, key = { i -> val m = messages.getOrNull(i); if (m != null) "m" + m.id else "streaming" }) { i ->
+                            items(count) { i ->
                                 val m = messages.getOrNull(i)
                                 if (m != null) {
                                     if (m.role == "user") {
@@ -243,80 +238,38 @@ fun AiChatScreen(
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                 }
             }
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surface)
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.Bottom
             ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                DropdownMenu(expanded = showModePick, onDismissRequest = { showModePick = false }) {
-                    DropdownMenuItem(text = { Text("AI 对话") }, onClick = { vm.setAiMode(0); showModePick = false })
-                    DropdownMenuItem(text = { Text("联网搜索") }, onClick = { vm.setAiMode(1); showModePick = false })
-                    DropdownMenuItem(text = { Text("Agnes 模式（容器操作）") }, onClick = { vm.setAiMode(2); showModePick = false })
-                }
                 Row(
                     modifier = Modifier
                         .background(
-                            if (agenticMode || searchMode) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                            if (searchMode) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
                             else MaterialTheme.colorScheme.surfaceVariant,
                             shape = RoundedCornerShape(14.dp)
                         )
-                        .clickable { showModePick = true }
+                        .clickable { vm.toggleSearchMode() }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Filled.AutoAwesome, null, Modifier.size(16.dp),
-                        tint = if (agenticMode || searchMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                    Icon(Icons.Filled.Search, null, Modifier.size(16.dp),
+                        tint = if (searchMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (agenticMode) "Agnes" else if (searchMode) AppStrings.t("ai_mode_search") else AppStrings.t("ai_mode_chat"),
+                    Text(if (searchMode) AppStrings.t("ai_mode_search") else AppStrings.t("ai_mode_chat"),
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (agenticMode || searchMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-                    Spacer(Modifier.width(2.dp))
-                    Icon(Icons.Filled.ExpandMore, null, Modifier.size(14.dp),
-                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                        color = if (searchMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
                 }
-                if (containerExecOn || agenticMode) {
-                    Spacer(Modifier.width(6.dp))
-                    val ctOpts = remember(showCtPick) { vm.availableContainers() }
-                    val ctName = aiCtKey?.let { k -> ctOpts.firstOrNull { it.first == k }?.second ?: k }
-                    DropdownMenu(expanded = showCtPick, onDismissRequest = { showCtPick = false }) {
-                        DropdownMenuItem(
-                            text = { Text(if (aiCtKey == null) "不连接容器" else "断开容器连接") },
-                            onClick = { vm.setAiContainerKey(null); showCtPick = false })
-                        ctOpts.forEach { (k, n) ->
-                            DropdownMenuItem(
-                                text = { Text("📦 " + n + "（" + k + "）") },
-                                onClick = { vm.setAiContainerKey(k); showCtPick = false })
-                        }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .background(
-                                if (aiCtKey != null) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
-                                else MaterialTheme.colorScheme.surfaceVariant,
-                                shape = RoundedCornerShape(14.dp))
-                            .clickable { showCtPick = true }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("📦 " + (ctName ?: "选容器"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (aiCtKey != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-                        Spacer(Modifier.width(4.dp))
-                        Icon(Icons.Filled.ExpandMore, null, Modifier.size(14.dp),
-                            tint = if (aiCtKey != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-                    }
+                Spacer(Modifier.width(6.dp))
+                IconButton(onClick = { imagePicker.launch("image/*") }) {
+                    Icon(Icons.Default.Add, AppStrings.t("ai_attach_image"),
+                        Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
                 }
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { imagePicker.launch("image/*") }) {
-                        Icon(Icons.Default.Add, AppStrings.t("ai_attach_image"),
-                            Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-                    }
-                    Spacer(Modifier.width(4.dp))
-                    OutlinedTextField(
+                Spacer(Modifier.width(4.dp))
+                OutlinedTextField(
                     value = input,
                     onValueChange = { input = it },
                     modifier = Modifier.weight(1f),
@@ -339,7 +292,6 @@ fun AiChatScreen(
                         },
                         enabled = configured && (input.isNotBlank() || pendingImage != null)
                     ) { Icon(Icons.Default.Send, AppStrings.t("ai_send")) }
-                }
                 }
             }
         }
@@ -629,7 +581,7 @@ private fun AssistantBubble(content: String, reasoning: String? = null, cites: L
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalAlignment = Alignment.Start) {
         if (!reasoning.isNullOrBlank()) {
             // agent 联网工具步骤（🔍搜索/📄读取）默认展开，免得看不到“思考过程”
-            ThinkingBlock(reasoning, defaultExpanded = reasoning.contains("🔍 搜索") || reasoning.contains("📄 读取"))
+            ThinkingBlock(reasoning, defaultExpanded = reasoning.contains("🔍") || reasoning.contains("📄") || reasoning.contains("未调用联网"))
             Spacer(Modifier.height(6.dp))
         }
         Column(

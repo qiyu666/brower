@@ -6,6 +6,5 @@ data class ChatMessage(
     val content: String,
     val image: String? = null,
     val reasoning: String? = null,
-    val sources: String? = null,
-    val id: Long = 0
+    val sources: String? = null
 )

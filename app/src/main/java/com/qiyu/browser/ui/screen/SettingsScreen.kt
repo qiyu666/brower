@@ -477,14 +477,6 @@ fun SettingsScreen(
             }
 
             SettingRow(
-                icon = { Icon(Icons.Default.Code, "", modifier = Modifier.size(20.dp)) },
-                title = "AI 可在容器执行命令",
-                value = if (config.aiContainerExec) AppStrings.t("on") else AppStrings.t("off")
-            ) {
-                viewModel.setAiContainerExec(!config.aiContainerExec)
-            }
-
-            SettingRow(
                 icon = { Icon(Icons.Default.Computer, "", modifier = Modifier.size(20.dp)) },
                 title = "\u684c\u9762\u6a21\u5f0f",
                 value = if (config.useDesktopMode) AppStrings.t("on") else AppStrings.t("off")
