@@ -12,6 +12,7 @@ import com.qiyu.browser.util.AppStrings
 import com.qiyu.browser.util.WebSearcher
 import com.qiyu.browser.util.JsPageReader
 import com.qiyu.browser.util.ContainerEngine
+import org.json.JSONArray
 import org.json.JSONObject
 import com.qiyu.browser.data.local.UsageStats
 import kotlinx.coroutines.CancellationException
