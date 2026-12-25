@@ -182,6 +182,40 @@ object AiClient {
             } finally { conn.disconnect() }
         }
 
+    /** 工具调用（OpenAI 兼容 tools / tool_calls）。 */
+    data class ToolCall(val id: String, val name: String, val argsJson: String)
+    data class LlmResult(val content: String, val toolCalls: List<ToolCall>)
+
+    /** 非流式对话 + 工具调用（OpenAI 兼容）。[messages] 为原始 JSON（可含 assistant 的 tool_calls、role=tool 的结果）；[tools] 为空则退化为普通对话。 */
+    suspend fun chatWithTools(
+        baseUrl: String, apiKey: String, model: String,
+        messages: List<JSONObject>, tools: List<JSONObject>,
+        timeoutMs: Int = 120_000
+    ): LlmResult = withContext(Dispatchers.IO) {
+        val conn = URL(normalize(baseUrl) + "/chat/completions").openConnection() as HttpURLConnection
+        conn.connectTimeout = 15_000; conn.readTimeout = timeoutMs
+        conn.requestMethod = "POST"; conn.doOutput = true
+        conn.setRequestProperty("Authorization", "Bearer " + apiKey.trim())
+        conn.setRequestProperty("Content-Type", "application/json")
+        val body = JSONObject().put("model", model).put("stream", false).put("messages", JSONArray(messages))
+        if (tools.isNotEmpty()) body.put("tools", JSONArray(tools))
+        try {
+            if (conn.responseCode != 200) throw IOException("HTTP " + conn.responseCode)
+            val json = JSONObject(conn.inputStream.bufferedReader().readText())
+            val msg = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message") ?: JSONObject()
+            val content = if (msg.isNull("content")) "" else (msg.optString("content", "").ifEmpty { "" }.if { it == "null" } "")
+            val calls = ArrayList<ToolCall>()
+            val tcs = msg.optJSONArray("tool_calls")
+            if (tcs != null) for (i in 0 until tcs.length()) {
+                val o = tcs.optJSONObject(i) ?: continue
+                val fn = o.optJSONObject("function")
+                calls.add(ToolCall(o.optString("id", ""), fn?.optString("name", "") ?: "", fn?.optString("arguments", "") ?: ""))
+            }
+            LlmResult(content, calls)
+        } catch (e: Exception) { LlmResult("", emptyList()) }
+        finally { conn.disconnect() }
+    }
+
     fun presetModels(baseUrl: String): List<String> {
         val u = baseUrl.lowercase()
         return when {

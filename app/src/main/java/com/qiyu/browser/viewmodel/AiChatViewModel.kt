@@ -493,6 +493,65 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** Agnes 模式的容器工具（OpenAI function-calling schema）。 */
+    private fun containerTools(): List<JSONObject> {
+        fun t(name: String, desc: String, vararg p: Pair<String, String>): JSONObject {
+            val props = JSONObject(); val req = ArrayList<String>()
+            for ((pn, pd) in p) { props.put(pn, JSONObject().put("type", "string").put("description", pd)); req.add(pn) }
+            return JSONObject().put("type", "function").put("function", JSONObject().put("name", name).put("description", desc)
+                .put("parameters", JSONObject().put("type", "object").put("properties", props).put("required", JSONArray(req))))
+        }
+        return listOf(
+            t("shell", "在容器里执行一条 shell 命令并返回输出（装包 apk add/apt-get、curl、mkdir 等）", "command" to "要执行的命令"),
+            t("read_file", "读容器内文件内容", "path" to "容器内路径（如 /etc/hosts）"),
+            t("write_file", "写/改容器内文件（提供完整内容）", "path" to "路径", "content" to "完整文件内容"),
+            t("delete_file", "删除容器内文件/目录", "path" to "路径"),
+            t("list_dir", "列容器内目录内容", "path" to "目录路径（默认 /）"),
+            t("start_service", "启动一个常驻后台服务（App 持有，持续运行）", "command" to "启动命令（如 python3 -m http.server 6580）"),
+            t("stop_service", "停止常驻服务", "target" to "端口号或服务 id；all=全部")
+        )
+    }
+
+    /** 在容器里执行一个工具调用（映射到 ContainerEngine）。 */
+    private suspend fun execTool(key: String, c: AiClient.ToolCall): String {
+        val a = runCatching { JSONObject(c.argsJson) }.getOrDefault(JSONObject())
+        return withContext(Dispatchers.IO) {
+            when (c.name) {
+                "shell" -> containerEngine.runCommandInContainer(key, a.optString("command"), 180)
+                "read_file" -> containerEngine.readContainerFile(key, a.optString("path"))
+                "write_file" -> containerEngine.writeContainerFile(key, a.optString("path"), a.optString("content"))
+                "delete_file" -> containerEngine.deleteContainerFile(key, a.optString("path"))
+                "list_dir" -> containerEngine.listContainerDir(key, a.optString("path").ifBlank { "/" })
+                "start_service" -> { val id = containerEngine.startService(key, a.optString("command"), a.optString("tag").ifBlank { "svc" }); if (id.startsWith("!")) id else "已启动 " + id + "（" + a.optString("command") + "）" }
+                "stop_service" -> "停止 " + containerEngine.stopServicesBy(key, a.optString("target")) + " 个服务"
+                else -> "未知工具: " + c.name
+            }
+        }
+    }
+
+    /** 粗略估算 agent 消息的 token（字符数/3，CJK 保守）。 */
+    private fun agentTokens(msgs: List<JSONObject>): Int {
+        var chars = 0
+        for (m in msgs) {
+            chars += m.optString("content", "").length
+            val tc = m.optJSONArray("tool_calls")
+            if (tc != null) for (i in 0 until tc.length()) chars += tc.optJSONObject(i)?.optJSONObject("function")?.optString("arguments", "").orEmpty().length
+        }
+        return chars / 3
+    }
+    private fun maxContextOf(p: ModelProvider): Int = if (p.maxContext > 0) p.maxContext else 32768
+
+    /** 超预算时裁剪旧的工具调用（保留 system + 最近几条）。 */
+    private fun trimAgentMsgs(msgs: MutableList<JSONObject>) {
+        if (msgs.size <= 8) return
+        val sys = msgs.firstOrNull()
+        val keep = msgs.takeLast(6)
+        msgs.clear()
+        if (sys != null) msgs.add(sys)
+        msgs.add(JSONObject().put("role", "system").put("content", "（较早的 agent 步骤已省略，以下是最近的）"))
+        msgs.addAll(keep)
+    }
+
     /** Agnes 模式：在选定容器里，把用户的话翻译成 文件/命令 动作（EXEC/SERVICE/STOP/READ/WRITE/DELETE/LS）并实际执行。 */
     private fun askAgnes(key: String, q: String, image: String?) {
         val p = effectiveProvider() ?: run { _error.value = "未配置 AI 提供商"; return }
@@ -511,64 +570,43 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 val osinfo = withContext(Dispatchers.IO) {
                     containerEngine.runCommandInContainer(key, "cat /etc/os-release 2>/dev/null; cat /etc/alpine-release 2>/dev/null; echo ---; uname -m", 30)
                 }
-                val svc = containerEngine.runningServices(key)
-                val svcList = if (svc.isEmpty()) "（无）" else svc.joinToString("\n") { it }
-                thinking.append("⚙ 容器 ").append(key).append(" 系统：\n").append(osinfo.take(300)).append('\n')
+                thinking.append("⚙ 容器 ").append(key).append("：").append(osinfo.lineSequence().firstOrNull().orEmpty()).append('\n')
                 _streamingReasoning.value = thinking.toString()
-                val done = ArrayList<String>()
-                for (round in 1..8) {
-                    val doneText = if (done.isEmpty()) "（无）" else done.joinToString("\n")
-                    val svcNow = containerEngine.runningServices(key)
-                    val svcNowList = if (svcNow.isEmpty()) "（无）" else svcNow.joinToString("\n") { it }
-                    val sys = "你是容器操作助手，只输出一行动作指令（格式「动作 参数」，别解释、别留空）：\n" +
-                        "EXEC <shell命令>（装包/curl/mkdir 等）；SERVICE <启动命令>（起服务，如 python3 -m http.server 端口）；STOP <端口或all>（关服务）；READ <路径>；WRITE <路径>（文件内容放第二行起）；DELETE <路径>；LS <路径>；DONE（全部完成）\n" +
-                        "例：关6690→STOP 6690；起5678→SERVICE python3 -m http.server 5678"
-                    val ctx = "容器=$key\n之前：\n" + (history.take(200).ifBlank { "（无）" }) +
-                        "\n当前服务：\n" + svcNowList + "\n已完成：\n" + doneText +
-                        "\n用户：" + q + "\n（端口/路径从上面找，别瞎编）"
-                    var raw = try { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model,
-                        listOf(ChatMessage("system", sys), ChatMessage("user", ctx + "\n输出下一步动作（一行）"))) } catch (e: Exception) { "" }.trim()
-                    if (raw.isBlank()) {
-                        raw = try { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model,
-                            listOf(ChatMessage("system", sys), ChatMessage("user", ctx + "\n请务必只输出一行动作（EXEC/SERVICE/STOP/READ/WRITE/DELETE/LS/DONE），不要留空。"))) } catch (e: Exception) { "" }.trim()
+                val tools = containerTools()
+                val sys = "你是本浏览器的容器操作助手，工作在容器「$key」。用工具完成用户请求：shell(执行命令)/read_file/write_file(整份内容)/delete_file/list_dir/start_service(起常驻服务)/stop_service(停服务，target=端口或服务id或all)。需要时可连续调用多个工具；全部完成后用一句中文总结（不再调工具）。端口/路径以用户说的为准，可先 list_dir/read_file 看清再动手。" +
+                    (if (history.isNotBlank()) "\n之前的对话（供参考，以最新说法为准）：\n" + history.take(300) else "")
+                val msgs = ArrayList<JSONObject>()
+                msgs.add(JSONObject().put("role", "system").put("content", sys))
+                msgs.add(JSONObject().put("role", "user").put("content", q))
+                var finalAnswer = ""
+                var usedTools = 0
+                for (round in 1..12) {
+                    var rr = try { AiClient.chatWithTools(p.baseUrl, p.apiKey, p.model, msgs, tools) } catch (e: Exception) { AiClient.LlmResult("", emptyList()) }
+                    if (rr.content.isBlank() && rr.toolCalls.isEmpty()) {
+                        rr = try { AiClient.chatWithTools(p.baseUrl, p.apiKey, p.model, msgs, tools) } catch (e: Exception) { AiClient.LlmResult("", emptyList()) }
                     }
-                    val modelEmpty = raw.isBlank()
-                    val first = raw.lineSequence().firstOrNull()?.trim() ?: ""
-                    _streamingReasoning.value = thinking.toString() + "步骤 " + round + ": " + first + "\n"
-                    if (first.startsWith("DONE", ignoreCase = true)) break
-                    val action = first.substringBefore(' ').trim().uppercase()
-                    val p1 = first.substringAfter(' ', "").trim()
-                    val content = if (action == "WRITE") raw.lines().drop(1).joinToString("\n") else ""
-                    var desc = ""
-                    var resText = ""
-                    when (action) {
-                        "EXEC" -> { if (p1.isBlank()) { done.add("EXEC (缺命令)"); break }
-                            resText = withContext(Dispatchers.IO) { containerEngine.runCommandInContainer(key, p1, 180) }; desc = "EXEC " + p1 }
-                        "SERVICE" -> { if (p1.isBlank()) { done.add("SERVICE (缺命令)"); break }
-                            val svcId = withContext(Dispatchers.IO) { containerEngine.startService(key, p1, q.take(16)) }
-                            resText = if (svcId.startsWith("!")) svcId else "已启动 " + svcId + "（" + p1 + "）"
-                            desc = "SERVICE " + p1 }
-                        "STOP" -> { resText = "停止 " + withContext(Dispatchers.IO) { containerEngine.stopServicesBy(key, p1) } + " 个服务（" + (p1.ifBlank { "all" }) + "）"; desc = "STOP " + (p1.ifBlank { "all" }) }
-                        "READ" -> { resText = withContext(Dispatchers.IO) { containerEngine.readContainerFile(key, p1) }; desc = "READ " + p1 }
-                        "DELETE" -> { resText = withContext(Dispatchers.IO) { containerEngine.deleteContainerFile(key, p1) }; desc = "DELETE " + p1 }
-                        "LS" -> { resText = withContext(Dispatchers.IO) { containerEngine.listContainerDir(key, p1) }; desc = "LS " + p1 }
-                        "WRITE" -> { if (p1.isBlank()) { done.add("WRITE (缺路径)"); break }
-                            resText = withContext(Dispatchers.IO) { containerEngine.writeContainerFile(key, p1, content) }; desc = "WRITE " + p1 }
-                        else -> { val cmd = if (p1.isNotBlank()) p1 else extractCommand(raw)
-                            if (cmd.isBlank()) { done.add(if (modelEmpty) "模型没有给出有效动作（可能 API 无响应或模型拒绝，可换个更强模型或换个说法）" else "没理解你的指令（模型输出：" + raw.take(120) + "）。请说清：关闭哪个端口？启动什么？改哪个文件？"); break }
-                            resText = withContext(Dispatchers.IO) { containerEngine.runCommandInContainer(key, cmd, 180) }; desc = "EXEC " + cmd }
+                    if (rr.toolCalls.isEmpty()) {
+                        finalAnswer = rr.content.trim()
+                        if (finalAnswer.isEmpty() && usedTools == 0) finalAnswer = "模型没有给出有效动作或回答（可能 API 无响应/模型拒绝/上下文超限）。可换个更强的模型或换个说法。"
+                        break
                     }
-                    done.add(desc + " → " + resText.lineSequence().firstOrNull().orEmpty().take(120))
-                    thinking.append(desc).append(" → ").append(resText.take(500)).append('\n')
-                    _streamingText.value = "已执行 " + done.size + " 步：\n" + done.joinToString("\n")
+                    val tcs = JSONArray()
+                    for (c in rr.toolCalls) {
+                        tcs.put(JSONObject().put("id", c.id).put("type", "function").put("function", JSONObject().put("name", c.name).put("arguments", c.argsJson)))
+                        thinking.append("⚙ ").append(c.name).append(' ').append(c.argsJson.take(120)).append('\n')
+                    }
+                    _streamingReasoning.value = thinking.toString()
+                    msgs.add(JSONObject().put("role", "assistant").put("content", rr.content.ifEmpty { "" }).put("tool_calls", tcs))
+                    for (c in rr.toolCalls) {
+                        val out = execTool(key, c)
+                        usedTools++
+                        thinking.append("   → ").append(out.take(300)).append('\n')
+                        msgs.add(JSONObject().put("role", "tool").put("tool_call_id", c.id).put("name", c.name).put("content", out.take(6000)))
+                    }
+                    _streamingText.value = "已执行 " + usedTools + " 步工具调用（继续中…）"
+                    if (agentTokens(msgs) > maxContextOf(p) * 0.9) trimAgentMsgs(msgs)
                 }
-                val doneText = done.joinToString("\n")
-                val summary = try { AiClient.chatOnce(p.baseUrl, p.apiKey, p.model, listOf(
-                    ChatMessage("system", "根据以下在容器里已执行的步骤，用两三句总结做了什么、是否成功、有何注意事项。只回总结。"),
-                    ChatMessage("user", doneText))) } catch (e: Exception) { null }
-                val full = "已在容器（$key）完成 " + done.size + " 步操作：\n" +
-                    (if (doneText.isBlank()) "（没有可执行的操作，请换个说法）" else doneText) +
-                    (if (summary != null && summary.isNotBlank()) "\n\n" + summary.trim() else "")
+                val full = finalAnswer.ifBlank { "已完成 " + usedTools + " 步容器操作。" }
                 _streamingText.value = full
                 conv.addMessage(AiMessage(conversationId = cid, role = "assistant", content = full, reasoning = thinking.toString()))
             } catch (e: CancellationException) {
